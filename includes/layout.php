@@ -1,0 +1,789 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/session.php';
+require_once __DIR__ . '/icons.php';
+
+function womgo_h(string $s): string
+{
+    return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function womgo_request_user_agent(): string
+{
+    return isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : '';
+}
+
+function womgo_is_ios_client(): bool
+{
+    $ua = womgo_request_user_agent();
+    if ($ua === '') {
+        return false;
+    }
+    if (preg_match('/iPhone|iPod|iPad/i', $ua) === 1) {
+        return true;
+    }
+
+    return preg_match('/Macintosh.*AppleWebKit/i', $ua) === 1
+        && preg_match('/Mobile/i', $ua) === 1;
+}
+
+function womgo_is_android_client(): bool
+{
+    $ua = womgo_request_user_agent();
+
+    return $ua !== '' && preg_match('/Android/i', $ua) === 1;
+}
+
+function womgo_truncate_label(string $text, int $maxLength = 15): string
+{
+    if ($maxLength < 1) {
+        return '';
+    }
+    if (mb_strlen($text) <= $maxLength) {
+        return $text;
+    }
+
+    return mb_substr($text, 0, $maxLength) . '…';
+}
+
+/**
+ * Escape text, turn http(s)/www URLs into links, preserve line breaks.
+ */
+function womgo_format_text_with_links(string $text): string
+{
+    $pattern = '~\b((?:https?://|www\.)[^\s<>"\'\]]+)~i';
+    if (!preg_match_all($pattern, $text, $matches, PREG_OFFSET_CAPTURE)) {
+        return nl2br(womgo_h($text), false);
+    }
+
+    $out = '';
+    $offset = 0;
+    foreach ($matches[0] as $match) {
+        $start = $match[1];
+        $rawUrl = $match[0];
+        $out .= womgo_h(substr($text, $offset, $start - $offset));
+
+        $url = $rawUrl;
+        $suffix = '';
+        while ($url !== '' && preg_match('/[.,;:!?)\]]$/u', $url)) {
+            $suffix = substr($url, -1) . $suffix;
+            $url = substr($url, 0, -1);
+        }
+        if ($url === '') {
+            $out .= womgo_h($rawUrl);
+        } else {
+            $href = str_starts_with(strtolower($url), 'www.') ? 'https://' . $url : $url;
+            $out .= '<a href="' . womgo_h($href) . '" target="_blank" rel="noopener noreferrer">'
+                . womgo_h($url) . '</a>' . womgo_h($suffix);
+        }
+        $offset = $start + strlen($rawUrl);
+    }
+    $out .= womgo_h(substr($text, $offset));
+
+    return nl2br($out, false);
+}
+
+/**
+ * Randomly chosen body class selecting the auth background photo.
+ */
+function womgo_auth_background_class(): string
+{
+    $options = ['auth-bg-italianevening', 'auth-bg-kitesurfer', 'auth-bg-barcelona'];
+
+    return $options[array_rand($options)];
+}
+
+/**
+ * @param array{
+ *   title?:string,
+ *   bodyClass?:string,
+ *   hideHeader?:bool,
+ *   brandWordmark?:bool,
+ *   brandWatermark?:bool,
+ *   og?:array{title?:string,description?:string,url?:string,type?:string,image?:string,site_name?:string}
+ * } $opts
+ */
+function womgo_layout_start(array $opts = []): void
+{
+    $title = (string) ($opts['title'] ?? 'womgo — plan your trips');
+    $hideHeader = (bool) ($opts['hideHeader'] ?? false);
+    $og = $opts['og'] ?? null;
+    $titleEsc = womgo_h($title);
+
+    $bodyClasses = [];
+    $extraBodyClass = trim((string) ($opts['bodyClass'] ?? ''));
+    if ($extraBodyClass !== '') {
+        $bodyClasses[] = $extraBodyClass;
+    }
+    if (!empty($opts['brandWatermark'])) {
+        $bodyClasses[] = 'has-brand-watermark';
+    }
+    $bodyClassAttr = $bodyClasses !== [] ? implode(' ', $bodyClasses) : '';
+
+    $GLOBALS['womgo_layout_brand_wordmark'] = (bool) ($opts['brandWordmark'] ?? false);
+
+    header('Content-Type: text/html; charset=utf-8');
+    ?><!DOCTYPE html>
+<html lang="en" prefix="og: https://ogp.me/ns#">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title><?php echo $titleEsc; ?></title>
+<?php
+    if (is_array($og) && $og !== []) {
+        womgo_render_open_graph_meta($og);
+    }
+?>
+<meta name="theme-color" content="#095c58">
+<?php womgo_render_favicon_links(); ?>
+<link rel="stylesheet" href="<?php echo womgo_h(womgo_web_href('assets/style.css')); ?>">
+</head>
+<body<?php echo $bodyClassAttr !== '' ? ' class="' . womgo_h($bodyClassAttr) . '"' : ''; ?>>
+<?php if (!$hideHeader) {
+    womgo_render_header();
+} ?>
+<main class="container">
+<?php
+}
+
+/**
+ * @param array{scripts?: list<string>} $opts
+ */
+function womgo_layout_end(array $opts = []): void
+{
+    $scripts = $opts['scripts'] ?? [];
+    foreach ($scripts as $src) {
+        if ($src !== '') {
+            $v = '';
+            $path = dirname(__DIR__) . '/' . ltrim($src, '/');
+            if (is_file($path)) {
+                $v = '?v=' . (string) filemtime($path);
+            }
+            echo '<script src="' . womgo_h(womgo_web_href($src . $v)) . '" defer></script>' . "\n";
+        }
+    }
+    ?>
+</main>
+<footer class="site-footer">
+    <div class="container">
+        <span>womgo · plan and share your trips with others</span>
+        <span class="site-footer-meta">© <?php echo date('Y'); ?> womgo.com</span>
+    </div>
+</footer>
+</body>
+</html>
+<?php
+}
+
+function womgo_render_header(): void
+{
+    $loggedIn = womgo_current_user_id() !== null;
+    $userName = '';
+    $userEmail = '';
+    if ($loggedIn) {
+        try {
+            $u = womgo_current_user_row(womgo_pdo());
+            if ($u !== null) {
+                $userEmail = (string) $u['email'];
+                $userName = $u['name'] !== '' ? $u['name'] : $userEmail;
+            }
+        } catch (Throwable $e) {
+            $userName = '';
+            $userEmail = '';
+        }
+    }
+    $firstName = $userName;
+    if ($userName !== '') {
+        $parts = preg_split('/\s+/', trim($userName));
+        if ($parts !== false && isset($parts[0]) && $parts[0] !== '') {
+            $firstName = $parts[0];
+        }
+    }
+    ?>
+<header class="site-header">
+    <div class="container site-header-inner">
+        <a class="site-brand<?php echo !empty($GLOBALS['womgo_layout_brand_wordmark']) ? ' site-brand--wordmark' : ''; ?>" href="<?php echo womgo_h(womgo_web_href('index.php')); ?>" aria-label="womgo home">
+        <?php if (!empty($GLOBALS['womgo_layout_brand_wordmark'])) {
+            echo womgo_brand_lockup_html('header');
+        } else { ?>
+            <span class="site-brand-logo" aria-hidden="true">
+                <svg viewBox="0 0 32 32" width="28" height="28" focusable="false">
+                    <defs>
+                        <linearGradient id="womgo-mark" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#095c58"/>
+                            <stop offset="100%" stop-color="#fea82b"/>
+                        </linearGradient>
+                    </defs>
+                    <path fill="url(#womgo-mark)" d="M16 3 L20 13 L30 14 L22 21 L24 30 L16 25 L8 30 L10 21 L2 14 L12 13 Z"/>
+                </svg>
+            </span>
+            <span class="site-brand-text">womgo</span>
+        <?php } ?>
+        </a>
+        <nav class="site-nav">
+        <?php if ($loggedIn) { ?>
+            <a class="site-nav-desktop-link" href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>">Packing lists</a>
+            <button type="button" class="site-nav-user" id="siteUserNameBtn"
+                aria-haspopup="dialog" aria-controls="siteUserMenuDialog"
+                title="Account"><?php echo womgo_h($firstName); ?></button>
+            <div class="site-nav-menu-wrap">
+                <button type="button" class="site-nav-user-btn" id="siteNavMenuBtn"
+                    aria-haspopup="menu" aria-controls="siteNavMenu" aria-expanded="false"
+                    aria-label="Menu" title="Menu">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
+                    </svg>
+                </button>
+                <nav class="site-nav-menu" id="siteNavMenu" role="menu" hidden>
+                    <a class="site-nav-menu__mobile" role="menuitem" href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>">Packing lists</a>
+                    <a role="menuitem" href="<?php echo womgo_h(womgo_web_href('about.php')); ?>">About</a>
+                </nav>
+            </div>
+        <?php } else {
+            $signInReturn = womgo_current_return_target();
+            ?>
+            <a href="<?php echo womgo_h(womgo_web_href('about.php')); ?>">About</a>
+            <a href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>">Packing lists</a>
+            <a href="<?php echo womgo_h(womgo_web_href('login.php?return=' . rawurlencode($signInReturn))); ?>">Sign in</a>
+            <a href="<?php echo womgo_h(womgo_web_href('register.php')); ?>">Create account</a>
+        <?php } ?>
+        </nav>
+    </div>
+</header>
+<?php
+    if ($loggedIn) {
+        ?>
+<dialog class="site-user-dialog" id="siteUserMenuDialog" aria-labelledby="siteUserMenuTitle">
+    <div class="site-user-dialog__inner">
+        <h2 id="siteUserMenuTitle" class="site-user-dialog__title"><?php echo womgo_h($userName); ?></h2>
+        <?php if ($userEmail !== '' && $userEmail !== $userName) { ?>
+        <p class="site-user-dialog__email"><?php echo womgo_h($userEmail); ?></p>
+        <?php } ?>
+        <div class="site-user-dialog__actions">
+            <a class="btn block" href="<?php echo womgo_h(womgo_web_href('logout.php')); ?>">Sign out</a>
+            <button type="button" class="btn secondary block" id="siteUserMenuClose">Close</button>
+        </div>
+    </div>
+</dialog>
+<script>
+(function () {
+    // Account dialog (Sign out) opened by clicking the user's name.
+    var nameBtn = document.getElementById('siteUserNameBtn');
+    var dlg = document.getElementById('siteUserMenuDialog');
+    var closeBtn = document.getElementById('siteUserMenuClose');
+    if (nameBtn && dlg) {
+        nameBtn.addEventListener('click', function () { dlg.showModal(); });
+        if (closeBtn) { closeBtn.addEventListener('click', function () { dlg.close(); }); }
+        dlg.addEventListener('click', function (e) { if (e.target === dlg) { dlg.close(); } });
+        dlg.addEventListener('cancel', function (e) { e.preventDefault(); dlg.close(); });
+    }
+
+    // Dropdown menu (Packing lists, About) anchored next to the menu icon.
+    var menuBtn = document.getElementById('siteNavMenuBtn');
+    var menu = document.getElementById('siteNavMenu');
+    if (menuBtn && menu) {
+        var openMenu = function () {
+            menu.hidden = false;
+            menuBtn.setAttribute('aria-expanded', 'true');
+            document.addEventListener('click', onDocClick, true);
+            document.addEventListener('keydown', onKey);
+        };
+        var closeMenu = function () {
+            menu.hidden = true;
+            menuBtn.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('click', onDocClick, true);
+            document.removeEventListener('keydown', onKey);
+        };
+        var onDocClick = function (e) {
+            if (!menu.contains(e.target) && e.target !== menuBtn && !menuBtn.contains(e.target)) {
+                closeMenu();
+            }
+        };
+        var onKey = function (e) { if (e.key === 'Escape') { closeMenu(); } };
+        menuBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (menu.hidden) { openMenu(); } else { closeMenu(); }
+        });
+    }
+})();
+</script>
+<?php
+    }
+}
+
+function womgo_flash(string $type, string $message): void
+{
+    $cls = $type === 'err' ? 'flash flash-err' : ($type === 'ok' ? 'flash flash-ok' : 'flash');
+    echo '<p class="' . $cls . '">' . womgo_h($message) . '</p>';
+}
+
+function womgo_today_ymd(): string
+{
+    $tzName = defined('WOMGO_DIGEST_TIMEZONE') ? trim((string) WOMGO_DIGEST_TIMEZONE) : '';
+    try {
+        $tz = new DateTimeZone($tzName !== '' ? $tzName : date_default_timezone_get());
+    } catch (Throwable $e) {
+        $tz = new DateTimeZone('UTC');
+    }
+
+    return (new DateTimeImmutable('now', $tz))->format('Y-m-d');
+}
+
+/**
+ * First calendar day of the trip (start_date, or earliest scheduled item day).
+ */
+function womgo_trip_first_day_ymd(array $trip, array $scheduledDates): ?string
+{
+    $start = $trip['start_date'] ?? null;
+    if (is_string($start) && $start !== '') {
+        return $start;
+    }
+    $min = null;
+    foreach ($scheduledDates as $d) {
+        if (!is_string($d) || $d === '') {
+            continue;
+        }
+        if ($min === null || $d < $min) {
+            $min = $d;
+        }
+    }
+
+    return $min;
+}
+
+/**
+ * Last calendar day of the trip (end_date, or latest scheduled item day).
+ */
+function womgo_trip_last_day_ymd(array $trip, array $scheduledDates): ?string
+{
+    $end = $trip['end_date'] ?? null;
+    if (is_string($end) && $end !== '') {
+        return $end;
+    }
+    $max = null;
+    foreach ($scheduledDates as $d) {
+        if (!is_string($d) || $d === '') {
+            continue;
+        }
+        if ($max === null || $d > $max) {
+            $max = $d;
+        }
+    }
+
+    return $max;
+}
+
+function womgo_fmt_date(?string $ymd, string $fallback = ''): string
+{
+    if ($ymd === null || $ymd === '' || $ymd === '0000-00-00') {
+        return $fallback;
+    }
+    $ts = strtotime($ymd);
+    if ($ts === false) {
+        return $fallback;
+    }
+
+    return date('D, j M Y', $ts);
+}
+
+function womgo_fmt_time(?string $hms, string $fallback = ''): string
+{
+    if ($hms === null || $hms === '') {
+        return $fallback;
+    }
+    $ts = strtotime('1970-01-01 ' . $hms);
+    if ($ts === false) {
+        return $fallback;
+    }
+
+    return date('H:i', $ts);
+}
+
+function womgo_fmt_duration(?int $minutes): string
+{
+    if ($minutes === null || $minutes <= 0) {
+        return '';
+    }
+    $h = intdiv($minutes, 60);
+    $m = $minutes % 60;
+    if ($h > 0 && $m > 0) {
+        return $h . ' h ' . $m . ' min';
+    }
+    if ($h > 0) {
+        return $h === 1 ? '1 hour' : $h . ' hours';
+    }
+
+    return $m === 1 ? '1 min' : $m . ' min';
+}
+
+/**
+ * Subtitle for accommodation items, e.g. "for 1 night" or "for 3 nights until Fri, 6 Jun 2026".
+ */
+function womgo_accommodation_stay_subtitle(?string $checkIn, ?string $checkOut): string
+{
+    if ($checkOut === null || $checkOut === '') {
+        return '';
+    }
+    $endFormatted = womgo_fmt_date($checkOut);
+    if ($endFormatted === '') {
+        return '';
+    }
+    $nights = null;
+    if ($checkIn !== null && $checkIn !== '') {
+        try {
+            $start = new DateTimeImmutable($checkIn);
+            $end = new DateTimeImmutable($checkOut);
+            if ($end > $start) {
+                $diff = (int) $start->diff($end)->days;
+                if ($diff > 0) {
+                    $nights = $diff;
+                }
+            }
+        } catch (Throwable $e) {
+            // ignore invalid dates
+        }
+    }
+    if ($nights === 1) {
+        return 'for 1 night';
+    }
+    if ($nights !== null && $nights > 1) {
+        return 'for ' . $nights . ' nights until ' . $endFormatted;
+    }
+
+    return 'until ' . $endFormatted;
+}
+
+function womgo_trip_date_range_label(?string $start, ?string $end): string
+{
+    $s = womgo_fmt_date($start);
+    $e = womgo_fmt_date($end);
+    if ($s === '' && $e === '') {
+        return 'Dates to be decided';
+    }
+    if ($s !== '' && $e === '') {
+        return 'From ' . $s;
+    }
+    if ($s === '' && $e !== '') {
+        return 'Until ' . $e;
+    }
+    if ($s === $e) {
+        return $s;
+    }
+
+    return $s . ' → ' . $e;
+}
+
+/**
+ * Open Graph / Twitter Card tags for a shared trip page.
+ *
+ * @param array{name:string,destination:string,start_date:?string,end_date:?string,description:?string,image_path:?string,id:string} $trip
+ * @return array{title:string,description:string,url:string,type:string,site_name:string,image?:string}
+ */
+function womgo_trip_open_graph_meta(array $trip): array
+{
+    if (!function_exists('womgo_public_base_url')) {
+        require_once __DIR__ . '/auth.php';
+    }
+
+    $parts = [];
+    $destination = trim((string) ($trip['destination'] ?? ''));
+    if ($destination !== '') {
+        $parts[] = $destination;
+    }
+    $datesLabel = womgo_trip_date_range_label($trip['start_date'] ?? null, $trip['end_date'] ?? null);
+    if ($datesLabel !== 'Dates to be decided') {
+        $parts[] = $datesLabel;
+    }
+
+    $description = trim(implode(' · ', $parts));
+    if ($description === '') {
+        $rawDesc = trim((string) ($trip['description'] ?? ''));
+        if ($rawDesc !== '') {
+            $description = preg_replace('/\s+/u', ' ', $rawDesc) ?? $rawDesc;
+        }
+    }
+    if ($description === '') {
+        $description = 'Trip itinerary on womgo';
+    }
+    if (mb_strlen($description) > 200) {
+        $description = mb_substr($description, 0, 197) . '…';
+    }
+
+    $meta = [
+        'title' => (string) $trip['name'],
+        'description' => $description,
+        'url' => womgo_public_base_url() . '/trip.php?id=' . rawurlencode((string) $trip['id']),
+        'type' => 'website',
+        'site_name' => 'womgo',
+    ];
+
+    $imagePath = $trip['image_path'] ?? null;
+    if (is_string($imagePath) && $imagePath !== '') {
+        $meta['image'] = womgo_public_base_url() . '/file.php?kind=trip_image&trip=' . rawurlencode((string) $trip['id']);
+    }
+
+    return $meta;
+}
+
+/**
+ * @param array{title?:string,description?:string,url?:string,type?:string,image?:string,site_name?:string} $og
+ */
+function womgo_render_open_graph_meta(array $og): void
+{
+    $title = trim((string) ($og['title'] ?? ''));
+    $description = trim((string) ($og['description'] ?? ''));
+    $url = trim((string) ($og['url'] ?? ''));
+    $type = trim((string) ($og['type'] ?? 'website'));
+    $image = trim((string) ($og['image'] ?? ''));
+    $siteName = trim((string) ($og['site_name'] ?? 'womgo'));
+
+    if ($description !== '') {
+        echo '<meta name="description" content="' . womgo_h($description) . '">' . "\n";
+    }
+    if ($title !== '') {
+        echo '<meta property="og:title" content="' . womgo_h($title) . '">' . "\n";
+        echo '<meta name="twitter:title" content="' . womgo_h($title) . '">' . "\n";
+    }
+    if ($description !== '') {
+        echo '<meta property="og:description" content="' . womgo_h($description) . '">' . "\n";
+        echo '<meta name="twitter:description" content="' . womgo_h($description) . '">' . "\n";
+    }
+    if ($url !== '') {
+        echo '<meta property="og:url" content="' . womgo_h($url) . '">' . "\n";
+        echo '<link rel="canonical" href="' . womgo_h($url) . '">' . "\n";
+    }
+    if ($type !== '') {
+        echo '<meta property="og:type" content="' . womgo_h($type) . '">' . "\n";
+    }
+    if ($siteName !== '') {
+        echo '<meta property="og:site_name" content="' . womgo_h($siteName) . '">' . "\n";
+    }
+    if ($image !== '') {
+        echo '<meta property="og:image" content="' . womgo_h($image) . '">' . "\n";
+        echo '<meta name="twitter:image" content="' . womgo_h($image) . '">' . "\n";
+        echo '<meta name="twitter:card" content="summary_large_image">' . "\n";
+    } else {
+        echo '<meta name="twitter:card" content="summary">' . "\n";
+    }
+}
+
+/**
+ * Google Maps search URL for a free-text place or address.
+ */
+function womgo_google_maps_url(string $location): string
+{
+    $q = trim($location);
+    if ($q === '') {
+        return '';
+    }
+
+    return 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($q);
+}
+
+/**
+ * If a location string is an explicit http(s) URL (or a www. address), return a
+ * normalized direct link to it. Plain place names / addresses return null so the
+ * caller can fall back to a Google Maps search.
+ */
+function womgo_location_direct_url(string $location): ?string
+{
+    $s = trim($location);
+    if ($s === '') {
+        return null;
+    }
+    if (preg_match('~^https?://~i', $s) !== 1) {
+        if (preg_match('~^www\.[^\s]+\.[^\s]+~i', $s) === 1) {
+            $s = 'https://' . $s;
+        } else {
+            return null;
+        }
+    }
+    if (preg_match('/\s/', $s) === 1) {
+        return null;
+    }
+    if (filter_var($s, FILTER_VALIDATE_URL) === false) {
+        return null;
+    }
+    $parts = parse_url($s);
+    if (!is_array($parts)) {
+        return null;
+    }
+    $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+    $host = (string) ($parts['host'] ?? '');
+    if (($scheme !== 'http' && $scheme !== 'https') || strpos($host, '.') === false) {
+        return null;
+    }
+
+    return $s;
+}
+
+/**
+ * SVG icon for an itinerary item type badge (Lucide icons in assets/icons/).
+ */
+function womgo_badge_type_icon_svg(string $type): string
+{
+    return match ($type) {
+        'activity' => womgo_icon_svg('zap'),
+        'accommodation' => womgo_icon_svg('bed-double'),
+        'restaurant' => womgo_icon_svg('utensils'),
+        'transport' => womgo_icon_svg('car'),
+        'other' => womgo_icon_svg('circle'),
+        default => '',
+    };
+}
+
+/**
+ * SVG icon for a transport mode on list item badges (Lucide icons in assets/icons/).
+ */
+function womgo_transport_mode_icon_svg(string $mode): string
+{
+    return match (trim($mode)) {
+        'flight' => womgo_icon_svg('plane'),
+        'ferry' => womgo_icon_svg('sailboat'),
+        'train' => womgo_icon_svg('train-front'),
+        'bicycle' => womgo_icon_svg('bike'),
+        'other' => womgo_icon_svg('bus'),
+        'own_car', 'rented_car', 'taxi' => womgo_icon_svg('car'),
+        default => womgo_icon_svg('car'),
+    };
+}
+
+/**
+ * Badge HTML for an itinerary item type (built with womgo_h on text parts).
+ */
+function womgo_item_type_badge_markup(string $type, string $label, ?string $iconSvg = null): string
+{
+    if (!in_array($type, ['transport', 'accommodation', 'restaurant', 'activity', 'other'], true)) {
+        $type = 'activity';
+    }
+    $icon = $iconSvg ?? womgo_badge_type_icon_svg($type);
+
+    return '<span class="badge badge-' . womgo_h($type) . '" title="' . womgo_h($label) . '" aria-label="' . womgo_h($label) . '">'
+        . '<span class="badge-type-icon" aria-hidden="true">' . $icon . '</span>'
+        . '<span class="badge-type-label">' . womgo_h($label) . '</span>'
+        . '</span>';
+}
+
+/**
+ * Label content for itinerary type filter buttons.
+ */
+function womgo_item_type_filter_button_content(string $type, string $label): string
+{
+    $icon = womgo_badge_type_icon_svg($type);
+
+    return '<span class="badge-type-icon" aria-hidden="true">' . $icon . '</span>'
+        . '<span class="badge-type-label">' . womgo_h($label) . '</span>';
+}
+
+/**
+ * Icon and label for a transport mode on itinerary list items.
+ *
+ * @return array{label:string}|null
+ */
+function womgo_transport_mode_display(string $mode): ?array
+{
+    $mode = trim($mode);
+    if ($mode === '') {
+        return null;
+    }
+
+    return match ($mode) {
+        'own_car' => ['label' => 'Own car'],
+        'rented_car' => ['label' => 'Rented car'],
+        'taxi' => ['label' => 'Taxi'],
+        'flight' => ['label' => 'Flight'],
+        'ferry' => ['label' => 'Ferry'],
+        'train' => ['label' => 'Train'],
+        'bicycle' => ['label' => 'Bicycle'],
+        'other' => ['label' => 'Other transport'],
+        default => null,
+    };
+}
+
+/**
+ * Badge HTML for a transport item with mode icon (not escaped — built with womgo_h).
+ */
+function womgo_transport_badge_markup(string $mode): string
+{
+    $display = womgo_transport_mode_display($mode);
+    if ($display === null) {
+        return '';
+    }
+
+    return womgo_item_type_badge_markup(
+        'transport',
+        $display['label'],
+        womgo_transport_mode_icon_svg($mode),
+    );
+}
+
+/** Normalize a flight number like "de 6632" → "DE6632", or null if invalid. */
+function womgo_normalize_flight_number(string $raw): ?string
+{
+    $t = strtoupper(preg_replace('/[\s-]+/', '', trim($raw)) ?? '');
+    if ($t === '' || strlen($t) > 16) {
+        return null;
+    }
+    if (preg_match('/^[A-Z0-9]{3,16}$/', $t) !== 1) {
+        return null;
+    }
+    if (!preg_match('/[A-Z]/', $t) || !preg_match('/\d/', $t)) {
+        return null;
+    }
+
+    return $t;
+}
+
+function womgo_trip_com_flight_status_url(string $flightNumber): string
+{
+    $norm = womgo_normalize_flight_number($flightNumber);
+    if ($norm === null) {
+        return '';
+    }
+
+    return 'https://www.flightradar24.com/data/flights/' . strtolower($norm) . '/'; 
+}
+
+function womgo_google_wallet_app_url(): string
+{
+    return 'https://www.android.com/payapp/';
+}
+
+/**
+ * Parse a 1–5 star rating from form input. Empty / 0 means unrated (null).
+ */
+function womgo_parse_rating(mixed $raw): ?int
+{
+    if ($raw === null || $raw === '') {
+        return null;
+    }
+    $n = (int) $raw;
+    if ($n < 1 || $n > 5) {
+        return null;
+    }
+
+    return $n;
+}
+
+/**
+ * HTML for displaying a 1–5 star rating (filled ★ / empty ☆).
+ */
+function womgo_star_rating_markup(?int $rating, bool $compact = false): string
+{
+    if ($rating === null) {
+        return '';
+    }
+    $rating = max(1, min(5, $rating));
+    $cls = 'star-rating' . ($compact ? ' star-rating--compact' : '');
+    $html = '<span class="' . $cls . '" role="img" aria-label="' . $rating . ' out of 5 stars">';
+    for ($i = 1; $i <= 5; $i++) {
+        $on = $i <= $rating;
+        $html .= '<span class="star' . ($on ? ' star--on' : ' star--off') . '" aria-hidden="true">'
+            . ($on ? '★' : '☆') . '</span>';
+    }
+
+    return $html . '</span>';
+}

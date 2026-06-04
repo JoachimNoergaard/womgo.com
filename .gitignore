@@ -1,0 +1,16 @@
+# Local configuration with secrets (use config.example.php as a template)
+config.php
+
+# User-uploaded files
+/uploads/
+
+# Logs
+*.log
+cron/womgo-digest.log
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
