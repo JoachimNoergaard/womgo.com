@@ -26,21 +26,21 @@ function womgo_import_parse(string $raw): array
 {
     $raw = trim($raw);
     if ($raw === '') {
-        return ['error' => 'Paste some itinerary data first.', 'rows' => []];
+        return ['error' => womgo_t('import.err_empty'), 'rows' => []];
     }
     try {
         $decoded = json_decode($raw, true, 64, JSON_THROW_ON_ERROR);
     } catch (JsonException $e) {
-        return ['error' => 'That is not valid JSON: ' . $e->getMessage(), 'rows' => []];
+        return ['error' => womgo_t('import.err_json', ['error' => $e->getMessage()]), 'rows' => []];
     }
     if (is_array($decoded) && isset($decoded['items']) && is_array($decoded['items'])) {
         $decoded = $decoded['items'];
     }
     if (!is_array($decoded) || $decoded === [] || array_keys($decoded) !== range(0, count($decoded) - 1)) {
-        return ['error' => 'Expected a JSON array of items (or an object with an "items" array).', 'rows' => []];
+        return ['error' => womgo_t('import.err_expected_array'), 'rows' => []];
     }
     if (count($decoded) > 200) {
-        return ['error' => 'Too many items in one import (max 200).', 'rows' => []];
+        return ['error' => womgo_t('import.err_too_many'), 'rows' => []];
     }
 
     $rows = [];
@@ -61,24 +61,24 @@ function womgo_import_normalize_entry($entry): array
         return ['ok' => false, 'error' => $msg, 'raw' => $entry, 'data' => []];
     };
     if (!is_array($entry)) {
-        return $fail('Each item must be a JSON object.');
+        return $fail(womgo_t('import.err_each_object'));
     }
 
     $title = trim((string) ($entry['title'] ?? ''));
     if ($title === '') {
-        return $fail('Missing "title".');
+        return $fail(womgo_t('import.err_missing_title'));
     }
 
     $type = womgo_normalize_item_type((string) ($entry['type'] ?? 'activity'));
     if ($type === null) {
-        return $fail('Invalid "type" (allowed: ' . implode(', ', womgo_item_types()) . ').');
+        return $fail(womgo_t('import.err_invalid_type', ['allowed' => implode(', ', womgo_item_types())]));
     }
 
     $date = null;
     if (($entry['date'] ?? '') !== '') {
         $date = womgo_parse_date_input((string) $entry['date']);
         if ($date === null) {
-            return $fail('Invalid "date" (use YYYY-MM-DD).');
+            return $fail(womgo_t('import.err_invalid_date'));
         }
     }
 
@@ -86,7 +86,7 @@ function womgo_import_normalize_entry($entry): array
     if (($entry['time'] ?? '') !== '') {
         $time = womgo_parse_time_input((string) $entry['time']);
         if ($time === null) {
-            return $fail('Invalid "time" (use HH:MM, 24-hour).');
+            return $fail(womgo_t('import.err_invalid_time'));
         }
     }
 
@@ -95,13 +95,13 @@ function womgo_import_normalize_entry($entry): array
         if (($entry['end_date'] ?? '') !== '') {
             $endDate = womgo_parse_date_input((string) $entry['end_date']);
             if ($endDate === null) {
-                return $fail('Invalid "end_date" (use YYYY-MM-DD).');
+                return $fail(womgo_t('import.err_invalid_end_date'));
             }
         } elseif ($date !== null) {
             $endDate = womgo_date_add_days($date, 1);
         }
         if ($date !== null && $endDate !== null && $endDate < $date) {
-            return $fail('"end_date" can\'t be before "date".');
+            return $fail(womgo_t('import.err_end_before'));
         }
     }
 
@@ -110,12 +110,12 @@ function womgo_import_normalize_entry($entry): array
     if ($type === 'transport') {
         $transportMode = womgo_normalize_transport_mode((string) ($entry['transport_mode'] ?? ''));
         if ($transportMode === null) {
-            return $fail('Transport items need a valid "transport_mode" (allowed: ' . implode(', ', womgo_transport_modes()) . ').');
+            return $fail(womgo_t('import.err_transport_mode', ['allowed' => implode(', ', womgo_transport_modes())]));
         }
         if ($transportMode === 'flight' && ($entry['flight_number'] ?? '') !== '') {
             $flightNumber = womgo_normalize_flight_number((string) $entry['flight_number']);
             if ($flightNumber === null) {
-                return $fail('Invalid "flight_number" (e.g. DE6632).');
+                return $fail(womgo_t('import.err_flight_number'));
             }
         }
     }
@@ -123,11 +123,11 @@ function womgo_import_normalize_entry($entry): array
     $duration = null;
     if ($type !== 'accommodation' && ($entry['duration_minutes'] ?? null) !== null && $entry['duration_minutes'] !== '') {
         if (!is_numeric($entry['duration_minutes'])) {
-            return $fail('"duration_minutes" must be a number.');
+            return $fail(womgo_t('import.err_duration_number'));
         }
         $duration = (int) $entry['duration_minutes'];
         if ($duration < 0 || $duration > (999 * 60 + 59)) {
-            return $fail('"duration_minutes" is out of range.');
+            return $fail(womgo_t('import.err_duration_range'));
         }
     }
 
@@ -216,7 +216,7 @@ if ($canImport && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $idx = (int) ($_POST['item_index'] ?? -1);
         $rows = $parse['rows'];
         if (!isset($rows[$idx])) {
-            echo json_encode(['ok' => false, 'error' => 'That item is no longer available.']);
+            echo json_encode(['ok' => false, 'error' => womgo_t('import.err_item_unavailable')]);
             exit;
         }
         if (!$rows[$idx]['ok']) {
@@ -272,26 +272,24 @@ $exampleJson = <<<'JSON'
 JSON;
 
 womgo_layout_start([
-    'title' => 'Import itinerary items — womgo',
+    'title' => womgo_t('import.title'),
     'brandWordmark' => true,
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
-    <a class="page-header-back" href="<?php echo $trip !== null ? 'trip.php?id=' . womgo_h(rawurlencode($trip['id'])) : 'index.php'; ?>" aria-label="Back">
+    <a class="page-header-back" href="<?php echo $trip !== null ? 'trip.php?id=' . womgo_h(rawurlencode($trip['id'])) : 'index.php'; ?>" aria-label="<?php echo womgo_te('common.back'); ?>">
         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"/>
         </svg>
     </a>
     <div>
-        <h1 class="page-title">Import itinerary items</h1>
+        <h1 class="page-title"><?php echo womgo_te('import.heading'); ?></h1>
         <p class="page-subtitle">
             <?php if ($trip !== null) { ?>
-                Add items to <strong><?php echo womgo_h($trip['name']); ?></strong> from a structured list. <br/>
-                Ask your AI assistant to use the data format described on this page.
-
+                <?php echo womgo_t('import.subtitle_trip', ['name' => '<strong>' . womgo_h($trip['name']) . '</strong>']); ?>
             <?php } else { ?>
-                The format below lets you (or an AI assistant) prepare a list of itinerary items to import into a trip.
+                <?php echo womgo_te('import.subtitle_notrip'); ?>
             <?php } ?>
         </p>
     </div>
@@ -305,14 +303,14 @@ womgo_layout_start([
     <form method="post" action="<?php echo womgo_h($selfHref); ?>">
         <input type="hidden" name="import_action" value="preview">
         <div class="field">
-            <label for="payload">Itinerary data (JSON)</label>
+            <label for="payload"><?php echo womgo_te('import.data_label'); ?></label>
             <textarea id="payload" name="payload" rows="12" spellcheck="false"
                       style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9rem"
-                      placeholder="Paste a JSON array of items here…"><?php echo womgo_h($payload); ?></textarea>
+                      placeholder="<?php echo womgo_te('import.payload_ph'); ?>"><?php echo womgo_h($payload); ?></textarea>
         </div>
         <div class="btn-row" style="margin-top:0.75rem">
-            <button type="submit" class="btn">Preview</button>
-            <a class="btn secondary" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>">Cancel</a>
+            <button type="submit" class="btn"><?php echo womgo_te('import.preview_btn'); ?></button>
+            <a class="btn secondary" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>"><?php echo womgo_te('common.cancel'); ?></a>
         </div>
     </form>
 
@@ -326,8 +324,8 @@ womgo_layout_start([
         ?>
     <div class="import-preview" style="margin-top:1.5rem" id="importPreview"
          data-self-href="<?php echo womgo_h($selfHref); ?>">
-        <h2 class="section-title" style="margin:0 0 0.5rem">Preview</h2>
-        <p class="hint" style="margin:0 0 0.75rem"><?php echo (int) $validCount; ?> of <?php echo count($parse['rows']); ?> item(s) ready to import. Add them all, or pick individual suggestions.</p>
+        <h2 class="section-title" style="margin:0 0 0.5rem"><?php echo womgo_te('import.preview_title'); ?></h2>
+        <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('import.ready_summary', ['valid' => (int) $validCount, 'total' => count($parse['rows'])]); ?></p>
         <textarea id="importPayload" hidden><?php echo womgo_h($payload); ?></textarea>
         <ul class="import-preview-list">
             <?php foreach ($parse['rows'] as $i => $r) { ?>
@@ -343,10 +341,10 @@ womgo_layout_start([
                         <strong><?php echo womgo_h((string) $d['title']); ?></strong>
                         <span class="muted"><?php echo implode(' · ', $meta); ?></span>
                     </div>
-                    <button type="button" class="import-add-one" data-index="<?php echo (int) $i; ?>">Add</button>
+                    <button type="button" class="import-add-one" data-index="<?php echo (int) $i; ?>"><?php echo womgo_te('import.add'); ?></button>
                 <?php } else { ?>
                     <div class="import-preview-main">
-                        <strong>Item <?php echo (int) $i + 1; ?> skipped</strong>
+                        <strong><?php echo womgo_te('import.item_skipped', ['n' => (int) $i + 1]); ?></strong>
                         <span class="import-preview-error"><?php echo womgo_h((string) $r['error']); ?></span>
                     </div>
                 <?php } ?>
@@ -357,7 +355,7 @@ womgo_layout_start([
         <form method="post" action="<?php echo womgo_h($selfHref); ?>" style="margin-top:1rem">
             <input type="hidden" name="import_action" value="import">
             <input type="hidden" name="payload" value="<?php echo womgo_h($payload); ?>">
-            <button type="submit" class="btn">Import all <?php echo (int) $validCount; ?> item(s)</button>
+            <button type="submit" class="btn"><?php echo womgo_te('import.import_all', ['n' => (int) $validCount]); ?></button>
         </form>
         <?php } ?>
     </div>
@@ -373,7 +371,7 @@ womgo_layout_start([
                 if (btn.disabled) { return; }
                 btn.disabled = true;
                 var orig = btn.textContent;
-                btn.textContent = 'Adding…';
+                btn.textContent = <?php echo json_encode(womgo_t('import.adding'), JSON_UNESCAPED_UNICODE); ?>;
 
                 var body = new FormData();
                 body.append('import_action', 'import_one');
@@ -389,19 +387,19 @@ womgo_layout_start([
                     return res.json();
                 }).then(function (data) {
                     if (data && data.ok) {
-                        btn.textContent = 'Added';
+                        btn.textContent = <?php echo json_encode(womgo_t('import.added'), JSON_UNESCAPED_UNICODE); ?>;
                         btn.classList.add('is-added');
                         var li = btn.closest('.import-preview-item');
                         if (li) { li.classList.add('import-preview-item--added'); }
                     } else {
                         btn.disabled = false;
                         btn.textContent = orig;
-                        window.alert((data && data.error) ? data.error : 'Could not add that item.');
+                        window.alert((data && data.error) ? data.error : <?php echo json_encode(womgo_t('import.could_not_add'), JSON_UNESCAPED_UNICODE); ?>);
                     }
                 }).catch(function () {
                     btn.disabled = false;
                     btn.textContent = orig;
-                    window.alert('Could not add that item.');
+                    window.alert(<?php echo json_encode(womgo_t('import.could_not_add'), JSON_UNESCAPED_UNICODE); ?>);
                 });
             });
         });
@@ -411,50 +409,51 @@ womgo_layout_start([
 </div>
 <?php } elseif ($trip !== null && $user === null) { ?>
 <div class="card card-lg">
-    <p>Sign in as a participant of this trip to import items.</p>
+    <p><?php echo womgo_te('import.signin_needed'); ?></p>
     <div class="btn-row" style="margin-top:0.75rem">
-        <a class="btn" href="login.php?return=<?php echo womgo_h(rawurlencode($selfHref)); ?>">Sign in</a>
+        <a class="btn" href="login.php?return=<?php echo womgo_h(rawurlencode($selfHref)); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
     </div>
 </div>
 <?php } elseif ($trip !== null) { ?>
 <div class="card card-lg">
-    <p>You need edit access to this trip to import items. Ask the trip owner to add you as a participant.</p>
+    <p><?php echo womgo_te('import.edit_needed'); ?></p>
 </div>
 <?php } ?>
 
 <details class="card card-lg import-format-details" style="margin-top:1.25rem">
     <summary class="import-format-summary">
-        <span class="section-title">Data format</span>
+        <span class="section-title"><?php echo womgo_te('import.data_format'); ?></span>
     </summary>
     <p class="hint" style="margin:1rem 0">
-        The import accepts a <strong>JSON array</strong> of itinerary items (or an object with an <code>items</code> array).
-        Each item is an object with these fields:
+        <?php echo womgo_t('import.format_intro'); ?>
     </p>
+    <?php
+    $typeListHtml = '<code>' . implode('</code>, <code>', array_map('womgo_h', womgo_item_types())) . '</code>';
+    $modeListHtml = '<code>' . implode('</code>, <code>', array_map('womgo_h', womgo_transport_modes())) . '</code>';
+    ?>
     <div class="import-fields">
         <table class="import-table">
             <thead>
-                <tr><th>Field</th><th>Required</th><th>Description</th></tr>
+                <tr><th><?php echo womgo_te('import.th_field'); ?></th><th><?php echo womgo_te('import.th_required'); ?></th><th><?php echo womgo_te('import.th_desc'); ?></th></tr>
             </thead>
             <tbody>
-                <tr><td><code>title</code></td><td>Yes</td><td>Short name of the item.</td></tr>
-                <tr><td><code>type</code></td><td>No</td><td>One of <code><?php echo implode('</code>, <code>', array_map('womgo_h', womgo_item_types())); ?></code>. Defaults to <code>activity</code>.</td></tr>
-                <tr><td><code>date</code></td><td>No</td><td>Day of the item as <code>YYYY-MM-DD</code>.</td></tr>
-                <tr><td><code>time</code></td><td>No</td><td>Start time as <code>HH:MM</code> (24-hour).</td></tr>
-                <tr><td><code>end_date</code></td><td>No</td><td>Check-out date for <code>accommodation</code> (<code>YYYY-MM-DD</code>).</td></tr>
-                <tr><td><code>duration_minutes</code></td><td>No</td><td>Length in minutes (ignored for accommodation).</td></tr>
-                <tr><td><code>transport_mode</code></td><td>Transport only</td><td>One of <code><?php echo implode('</code>, <code>', array_map('womgo_h', womgo_transport_modes())); ?></code>.</td></tr>
-                <tr><td><code>flight_number</code></td><td>No</td><td>For flights, e.g. <code>DE6632</code>.</td></tr>
-                <tr><td><code>location</code></td><td>No</td><td>Address or place name.</td></tr>
-                <tr><td><code>notes</code></td><td>No</td><td>Free-text notes.</td></tr>
+                <tr><td><code>title</code></td><td><?php echo womgo_te('import.req_yes'); ?></td><td><?php echo womgo_te('import.desc_title'); ?></td></tr>
+                <tr><td><code>type</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_type', ['list' => $typeListHtml]); ?></td></tr>
+                <tr><td><code>date</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_date'); ?></td></tr>
+                <tr><td><code>time</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_time'); ?></td></tr>
+                <tr><td><code>end_date</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_end_date'); ?></td></tr>
+                <tr><td><code>duration_minutes</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_duration'); ?></td></tr>
+                <tr><td><code>transport_mode</code></td><td><?php echo womgo_te('import.req_transport'); ?></td><td><?php echo womgo_t('import.desc_transport_mode', ['list' => $modeListHtml]); ?></td></tr>
+                <tr><td><code>flight_number</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_flight_number'); ?></td></tr>
+                <tr><td><code>location</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_location'); ?></td></tr>
+                <tr><td><code>notes</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_notes'); ?></td></tr>
             </tbody>
         </table>
     </div>
-    <h3 style="margin:1.25rem 0 0.5rem;font-size:1rem">Example</h3>
+    <h3 style="margin:1.25rem 0 0.5rem;font-size:1rem"><?php echo womgo_te('import.example'); ?></h3>
     <pre class="import-example"><?php echo womgo_h($exampleJson); ?></pre>
     <p class="hint" style="margin:1rem 0 0">
-        Tip for AI assistants: produce a JSON array that matches the fields above, using only the allowed
-        <code>type</code> and <code>transport_mode</code> values, ISO dates (<code>YYYY-MM-DD</code>) and 24-hour times
-        (<code>HH:MM</code>). Return only the JSON so it can be pasted directly into the import box.
+        <?php echo womgo_t('import.tip'); ?>
     </p>
 </details>
 <?php

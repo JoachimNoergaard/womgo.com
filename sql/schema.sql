@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     id            CHAR(36)        NOT NULL,
     name          VARCHAR(120)    NOT NULL DEFAULT '',
     email         VARCHAR(255)    NOT NULL,
+    locale        VARCHAR(8)      NULL DEFAULT NULL,
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_login_at DATETIME        NULL DEFAULT NULL,
     PRIMARY KEY (id),
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS pending_registrations (
     expires_at      DATETIME        NOT NULL,
     user_id         CHAR(36)        NULL DEFAULT NULL,
     requested_ip    VARCHAR(45)     NULL DEFAULT NULL,
+    locale          VARCHAR(8)      NULL DEFAULT NULL,
     created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uniq_pending_hash (token_hash),
@@ -183,6 +185,13 @@ CREATE TABLE IF NOT EXISTS trip_attachments (
     KEY idx_trip_attachments_trip (trip_id),
     CONSTRAINT fk_trip_attachments_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Existing databases: preferred interface language (e.g. 'en', 'da')
+-- ALTER TABLE users ADD COLUMN locale VARCHAR(8) NULL DEFAULT NULL AFTER email;
+
+-- Existing databases: remember the language chosen during registration so the
+-- created user starts in the right locale (added automatically by the app too).
+-- ALTER TABLE pending_registrations ADD COLUMN locale VARCHAR(8) NULL DEFAULT NULL AFTER requested_ip;
 
 -- Existing databases: add rating column if missing
 -- ALTER TABLE trip_items ADD COLUMN rating TINYINT UNSIGNED NULL DEFAULT NULL AFTER location;

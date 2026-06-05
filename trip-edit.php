@@ -56,21 +56,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($addResult['error'] !== null) {
             $memberError = $addResult['error'];
         } elseif ($addResult['pending']) {
-            $memberOk = 'Invitation saved. The trip will appear in their list when they sign up for womgo.';
+            $memberOk = womgo_t('tripedit.invite_saved');
         } else {
-            $memberOk = 'Participant added. They will see this trip in their trip list.';
+            $memberOk = womgo_t('tripedit.member_added');
         }
         $participants = womgo_list_trip_participants($pdo, $existing['id']);
     } elseif ($action === 'remove_member' && $existing !== null) {
         $removeId = womgo_parse_uuid_param($_POST['member_user_id'] ?? '');
         if ($removeId !== null && womgo_remove_trip_member($pdo, $existing['id'], $user['id'], $removeId)) {
-            $memberOk = 'Participant removed.';
+            $memberOk = womgo_t('tripedit.member_removed');
         }
         $participants = womgo_list_trip_participants($pdo, $existing['id']);
     } elseif ($action === 'remove_invite' && $existing !== null) {
         $inviteId = (int) ($_POST['member_invite_id'] ?? 0);
         if (womgo_remove_trip_member_invite($pdo, $existing['id'], $user['id'], $inviteId)) {
-            $memberOk = 'Invitation removed.';
+            $memberOk = womgo_t('tripedit.invite_removed');
         }
         $participants = womgo_list_trip_participants($pdo, $existing['id']);
     } elseif ($action === 'set_notifications' && $existing !== null) {
@@ -107,6 +107,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formDestination = trim((string) ($_POST['destination'] ?? ''));
     $formStart = trim((string) ($_POST['start_date'] ?? ''));
     $formEnd = trim((string) ($_POST['end_date'] ?? ''));
+    if (isset($_POST['no_dates'])) {
+        $formStart = '';
+        $formEnd = '';
+    }
     $formDescription = trim((string) ($_POST['description'] ?? ''));
     $formCustomLinkLabel = trim((string) ($_POST['custom_link_label'] ?? ''));
     $formCustomLinkUrl = trim((string) ($_POST['custom_link_url'] ?? ''));
@@ -115,25 +119,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $removeImage = isset($_POST['remove_image']) && (string) $_POST['remove_image'] === '1';
 
     if ($formName === '') {
-        $error = 'Please give the trip a name.';
+        $error = womgo_t('tripedit.err_name');
     } else {
         $startNorm = $formStart === '' ? null : womgo_parse_date_input($formStart);
         if ($formStart !== '' && $startNorm === null) {
-            $error = 'Start date is not a valid date.';
+            $error = womgo_t('tripedit.err_start');
         }
         $endNorm = $formEnd === '' ? null : womgo_parse_date_input($formEnd);
         if ($error === '' && $formEnd !== '' && $endNorm === null) {
-            $error = 'End date is not a valid date.';
+            $error = womgo_t('tripedit.err_end');
         }
         if ($error === '' && $startNorm !== null && $endNorm !== null && $endNorm < $startNorm) {
-            $error = 'End date can\'t be before the start date.';
+            $error = womgo_t('tripedit.err_end_before');
         }
         $customLinkLabelNorm = null;
         $customLinkUrlNorm = null;
         $customLink2LabelNorm = null;
         $customLink2UrlNorm = null;
         if ($error === '') {
-            $link1 = womgo_normalize_trip_custom_link_pair($formCustomLinkLabel, $formCustomLinkUrl, 'Custom link 1');
+            $link1 = womgo_normalize_trip_custom_link_pair($formCustomLinkLabel, $formCustomLinkUrl, womgo_t('tripedit.custom_link_1'));
             if ($link1['error'] !== null) {
                 $error = $link1['error'];
             } else {
@@ -142,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         if ($error === '') {
-            $link2 = womgo_normalize_trip_custom_link_pair($formCustomLink2Label, $formCustomLink2Url, 'Custom link 2');
+            $link2 = womgo_normalize_trip_custom_link_pair($formCustomLink2Label, $formCustomLink2Url, womgo_t('tripedit.custom_link_2'));
             if ($link2['error'] !== null) {
                 $error = $link2['error'];
             } else {
@@ -176,7 +180,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $imageMime = $stored['mime'];
                     $imageSize = $stored['size'];
                 } catch (Throwable $eUp) {
-                    $error = 'Could not upload the image.';
+                    $error = womgo_t('tripedit.err_image');
                 }
             }
         }
@@ -277,7 +281,13 @@ if ($existing !== null) {
 }
 
 $isEditing = $existing !== null;
-$pageTitle = $isEditing ? 'Edit trip — womgo' : 'New trip — womgo';
+$pageTitle = $isEditing ? womgo_t('tripedit.page_title_edit') : womgo_t('tripedit.page_title_new');
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && (string) ($_POST['trip_action'] ?? 'save') === 'save') {
+    $noDatesChecked = isset($_POST['no_dates']);
+} else {
+    $noDatesChecked = $isEditing && $formStart === '' && $formEnd === '';
+}
 
 $showCustomLink1 = trim($formCustomLinkLabel) !== '' || trim($formCustomLinkUrl) !== '';
 $showCustomLink2 = trim($formCustomLink2Label) !== '' || trim($formCustomLink2Url) !== '';
@@ -293,14 +303,14 @@ womgo_layout_start([
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
-    <a class="page-header-back" href="<?php echo $isEditing ? 'trip.php?id=' . womgo_h(rawurlencode($existing['id'])) : 'index.php'; ?>" aria-label="Back">
+    <a class="page-header-back" href="<?php echo $isEditing ? 'trip.php?id=' . womgo_h(rawurlencode($existing['id'])) : 'index.php'; ?>" aria-label="<?php echo womgo_te('tripedit.back'); ?>">
         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"/>
         </svg>
     </a>
     <div>
-        <h1 class="page-title"><?php echo $isEditing ? 'Edit trip' : 'New trip'; ?></h1>
+        <h1 class="page-title"><?php echo $isEditing ? womgo_te('tripedit.heading_edit') : womgo_te('tripedit.heading_new'); ?></h1>
     </div>
 </div>
 
@@ -311,13 +321,13 @@ womgo_layout_start([
 <div class="card card-lg">
     <form class="trip-edit-form" method="post" action="trip-edit.php<?php echo $isEditing ? '?id=' . womgo_h(rawurlencode($existing['id'])) : ''; ?>" novalidate enctype="multipart/form-data">
         <div class="field">
-            <label for="name">Trip name</label>
+            <label for="name"><?php echo womgo_te('tripedit.name'); ?></label>
             <input type="text" id="name" name="name" required maxlength="160"
                 value="<?php echo womgo_h($formName); ?>"
-                placeholder="e.g. Lisbon weekend, Tokyo 2026">
+                placeholder="<?php echo womgo_te('tripedit.name_ph'); ?>">
         </div>
         <div class="field trip-edit-image-field">
-            <label for="trip_image">Trip image</label>
+            <label for="trip_image"><?php echo womgo_te('tripedit.image'); ?></label>
             <?php
             $showExistingImage = $isEditing
                 && is_string($existingImagePath)
@@ -327,10 +337,10 @@ womgo_layout_start([
             <?php if ($showExistingImage) { ?>
                 <div class="trip-edit-image-preview" id="tripEditImagePreview">
                     <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . rawurlencode($existing['id'])); ?>"
-                         alt="Trip image">
+                         alt="<?php echo womgo_te('tripedit.image'); ?>">
                     <div class="trip-edit-image-actions">
                         <button type="button" class="trip-edit-image-btn" id="tripEditImageEdit"
-                                aria-label="Change image" title="Change image">
+                                aria-label="<?php echo womgo_te('tripedit.change_image'); ?>" title="<?php echo womgo_te('tripedit.change_image'); ?>">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M12 20h9"/>
@@ -338,7 +348,7 @@ womgo_layout_start([
                             </svg>
                         </button>
                         <button type="button" class="trip-edit-image-btn trip-edit-image-btn--danger" id="tripEditImageRemove"
-                                aria-label="Remove image" title="Remove image">
+                                aria-label="<?php echo womgo_te('tripedit.remove_image'); ?>" title="<?php echo womgo_te('tripedit.remove_image'); ?>">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M3 6h18"/>
@@ -353,46 +363,64 @@ womgo_layout_start([
                 <input type="hidden" name="remove_image" id="remove_image" value="0">
             <?php } ?>
             <div class="trip-edit-image-upload<?php echo $showExistingImage ? ' trip-edit-image-upload--hidden' : ''; ?>" id="tripEditImageUpload">
-                <input type="file" id="trip_image" name="trip_image" accept="image/*">
+                <input type="file" id="trip_image" name="trip_image" accept="image/*" class="trip-edit-file-input">
+                <div class="trip-edit-file-control">
+                    <label for="trip_image" class="btn secondary trip-edit-file-btn">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/>
+                            <line x1="12" x2="12" y1="3" y2="15"/>
+                        </svg>
+                        <?php echo womgo_te('tripedit.choose_image'); ?>
+                    </label>
+                    <span class="trip-edit-file-name" id="tripEditFileName"><?php echo womgo_te('tripedit.no_file'); ?></span>
+                </div>
             </div>
-            <p class="hint" style="margin:0.4rem 0 0">JPG, PNG, WebP, etc. Images wider than 1024px are scaled down automatically.</p>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('tripedit.image_hint'); ?></p>
         </div>
         <div class="field">
-            <label for="destination">Destination</label>
+            <label for="destination"><?php echo womgo_te('tripedit.destination'); ?></label>
             <input type="text" id="destination" name="destination" maxlength="200"
                 value="<?php echo womgo_h($formDestination); ?>"
-                placeholder="City, country, or anywhere">
+                placeholder="<?php echo womgo_te('tripedit.destination_ph'); ?>">
         </div>
-        <div class="field-grid">
+        <div class="field-grid" id="tripEditDateGrid">
             <div class="field">
-                <label for="start_date">Start date</label>
-                <input type="date" id="start_date" name="start_date"
-                    value="<?php echo womgo_h($formStart); ?>">
+                <label for="start_date"><?php echo womgo_te('tripedit.start_date'); ?></label>
+                <input type="date" id="start_date" name="start_date" lang="<?php echo womgo_h(womgo_date_input_lang()); ?>"
+                    value="<?php echo womgo_h($formStart); ?>"<?php echo $noDatesChecked ? ' disabled' : ''; ?>>
             </div>
             <div class="field">
-                <label for="end_date">End date</label>
-                <input type="date" id="end_date" name="end_date"
-                    value="<?php echo womgo_h($formEnd); ?>">
+                <label for="end_date"><?php echo womgo_te('tripedit.end_date'); ?></label>
+                <input type="date" id="end_date" name="end_date" lang="<?php echo womgo_h(womgo_date_input_lang()); ?>"
+                    value="<?php echo womgo_h($formEnd); ?>"<?php echo $noDatesChecked ? ' disabled' : ''; ?>>
             </div>
+        </div>
+        <div class="field" style="margin-bottom:1rem">
+            <label class="check-row">
+                <input type="checkbox" id="no_dates" name="no_dates" value="1"<?php echo $noDatesChecked ? ' checked' : ''; ?>>
+                <span><?php echo womgo_te('tripedit.no_dates'); ?></span>
+            </label>
         </div>
         <div class="field trip-edit-notes">
-            <label for="description">Description</label>
+            <label for="description"><?php echo womgo_te('tripedit.description'); ?></label>
             <textarea id="description" name="description" rows="4"
-                placeholder="Travel partners, packing reminders, anything you want to remember"><?php echo womgo_h($formDescription); ?></textarea>
+                placeholder="<?php echo womgo_te('tripedit.description_ph'); ?>"><?php echo womgo_h($formDescription); ?></textarea>
         </div>
         <div class="trip-edit-custom-links">
-            <h2 class="section-title" style="margin-top:0.5rem">Custom links</h2>
-            <p class="hint" style="margin:0 0 0.75rem">Add up to two optional buttons in the trip header.</p>
+            <h2 class="section-title" style="margin-top:0.5rem"><?php echo womgo_te('tripedit.custom_links'); ?></h2>
+            <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('tripedit.custom_links_hint'); ?></p>
 
             <div class="field-grid trip-edit-custom-link-block<?php echo $showCustomLink1 ? '' : ' is-hidden'; ?>" id="tripEditCustomLink1">
                 <div class="field">
-                    <label for="custom_link_label">Link 1: Name</label>
+                    <label for="custom_link_label"><?php echo womgo_te('tripedit.link1_name'); ?></label>
                     <input type="text" id="custom_link_label" name="custom_link_label" maxlength="80"
                         value="<?php echo womgo_h($formCustomLinkLabel); ?>"
-                        placeholder="e.g. Photo album">
+                        placeholder="<?php echo womgo_te('tripedit.link1_name_ph'); ?>">
                 </div>
                 <div class="field">
-                    <label for="custom_link_url">URL</label>
+                    <label for="custom_link_url"><?php echo womgo_te('tripedit.url'); ?></label>
                     <input type="url" id="custom_link_url" name="custom_link_url" maxlength="500"
                         value="<?php echo womgo_h($formCustomLinkUrl); ?>"
                         placeholder="https://…"
@@ -401,13 +429,13 @@ womgo_layout_start([
             </div>
             <div class="field-grid trip-edit-custom-link-block trip-edit-link-2<?php echo $showCustomLink2 ? '' : ' is-hidden'; ?>" id="tripEditCustomLink2">
                 <div class="field">
-                    <label for="custom_link_2_label">Link 2: Name</label>
+                    <label for="custom_link_2_label"><?php echo womgo_te('tripedit.link2_name'); ?></label>
                     <input type="text" id="custom_link_2_label" name="custom_link_2_label" maxlength="80"
                         value="<?php echo womgo_h($formCustomLink2Label); ?>"
-                        placeholder="e.g. Expense sharing">
+                        placeholder="<?php echo womgo_te('tripedit.link2_name_ph'); ?>">
                 </div>
                 <div class="field">
-                    <label for="custom_link_2_url">URL</label>
+                    <label for="custom_link_2_url"><?php echo womgo_te('tripedit.url'); ?></label>
                     <input type="url" id="custom_link_2_url" name="custom_link_2_url" maxlength="500"
                         value="<?php echo womgo_h($formCustomLink2Url); ?>"
                         placeholder="https://…"
@@ -416,13 +444,13 @@ womgo_layout_start([
             </div>
             <p class="trip-edit-custom-link-add-wrap<?php echo $showCustomLinkAdd ? '' : ' is-hidden'; ?>" id="tripEditCustomLinkAddWrap">
                 <button type="button" class="trip-edit-custom-link-add" id="tripEditCustomLinkAdd">
-                    <?php echo $showCustomLink1 ? 'Add another custom link' : 'Add custom link'; ?>
+                    <?php echo $showCustomLink1 ? womgo_te('tripedit.add_another_link') : womgo_te('tripedit.add_link'); ?>
                 </button>
             </p>
         </div>
         <div class="btn-row trip-edit-submit">
-            <button class="btn" type="submit"><?php echo $isEditing ? 'Save changes' : 'Create trip'; ?></button>
-            <a class="btn secondary" href="<?php echo $isEditing ? 'trip.php?id=' . womgo_h(rawurlencode($existing['id'])) : 'index.php'; ?>">Cancel</a>
+            <button class="btn" type="submit"><?php echo $isEditing ? womgo_te('tripedit.save_changes') : womgo_te('tripedit.create_trip'); ?></button>
+            <a class="btn secondary" href="<?php echo $isEditing ? 'trip.php?id=' . womgo_h(rawurlencode($existing['id'])) : 'index.php'; ?>"><?php echo womgo_te('common.cancel'); ?></a>
         </div>
     </form>
 </div>
@@ -477,6 +505,47 @@ womgo_layout_start([
 
 <script>
 (function () {
+    var checkbox = document.getElementById('no_dates');
+    var startInput = document.getElementById('start_date');
+    var endInput = document.getElementById('end_date');
+    if (!checkbox || !startInput || !endInput) {
+        return;
+    }
+    function apply() {
+        var dreaming = checkbox.checked;
+        [startInput, endInput].forEach(function (input) {
+            input.disabled = dreaming;
+            if (dreaming) {
+                input.value = '';
+            }
+            input.closest('.field').classList.toggle('is-disabled', dreaming);
+        });
+    }
+    checkbox.addEventListener('change', apply);
+    apply();
+})();
+</script>
+
+<script>
+(function () {
+    var fileInput = document.getElementById('trip_image');
+    var nameEl = document.getElementById('tripEditFileName');
+    if (!fileInput || !nameEl) {
+        return;
+    }
+    var defaultText = nameEl.textContent;
+    fileInput.addEventListener('change', function () {
+        if (fileInput.files && fileInput.files.length > 0) {
+            nameEl.textContent = fileInput.files[0].name;
+        } else {
+            nameEl.textContent = defaultText;
+        }
+    });
+})();
+</script>
+
+<script>
+(function () {
     var link1 = document.getElementById('tripEditCustomLink1');
     var link2 = document.getElementById('tripEditCustomLink2');
     var addWrap = document.getElementById('tripEditCustomLinkAddWrap');
@@ -503,7 +572,7 @@ womgo_layout_start([
             return;
         }
         showBlock(addWrap);
-        addBtn.textContent = isVisible(link1) ? 'Add another custom link' : 'Add custom link';
+        addBtn.textContent = isVisible(link1) ? <?php echo json_encode(womgo_t('tripedit.add_another_link'), JSON_UNESCAPED_UNICODE); ?> : <?php echo json_encode(womgo_t('tripedit.add_link'), JSON_UNESCAPED_UNICODE); ?>;
     }
 
     addBtn.addEventListener('click', function () {
@@ -533,14 +602,14 @@ womgo_layout_start([
         . '/trip.php?id=' . rawurlencode($existing['id']);
     ?>
 <div class="card" style="margin-top:1.25rem">
-    <h2 class="section-title" style="margin-top:0">Share this trip</h2>
-    <p class="hint" style="margin:0 0 0.75rem">Anyone with this link can view the itinerary. Participants can edit and invite others.</p>
+    <h2 class="section-title" style="margin-top:0"><?php echo womgo_te('tripedit.share_title'); ?></h2>
+    <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('tripedit.share_hint'); ?></p>
     <div class="trip-share-link">
         <input type="text" id="tripShareUrl" class="trip-share-link-input" readonly
                value="<?php echo womgo_h($tripUrl); ?>"
-               aria-label="Trip share link">
+               aria-label="<?php echo womgo_te('tripedit.share_link_label'); ?>">
         <button type="button" class="trip-share-copy" id="tripShareCopyBtn"
-                aria-label="Copy link" title="Copy link">
+                aria-label="<?php echo womgo_te('tripedit.copy_link'); ?>" title="<?php echo womgo_te('tripedit.copy_link'); ?>">
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
@@ -562,8 +631,8 @@ womgo_layout_start([
             var text = input.value;
             function markCopied(ok) {
                 btn.classList.toggle('is-copied', ok);
-                btn.setAttribute('aria-label', ok ? 'Copied' : 'Copy link');
-                btn.title = ok ? 'Copied' : 'Copy link';
+                btn.setAttribute('aria-label', ok ? <?php echo json_encode(womgo_t('tripedit.copied'), JSON_UNESCAPED_UNICODE); ?> : <?php echo json_encode(womgo_t('tripedit.copy_link'), JSON_UNESCAPED_UNICODE); ?>);
+                btn.title = ok ? <?php echo json_encode(womgo_t('tripedit.copied'), JSON_UNESCAPED_UNICODE); ?> : <?php echo json_encode(womgo_t('tripedit.copy_link'), JSON_UNESCAPED_UNICODE); ?>;
             }
             function fallbackCopy() {
                 input.focus();
@@ -587,9 +656,9 @@ womgo_layout_start([
     })();
     </script>
 
-    <h2 id="participants" class="section-title" style="margin-top:2rem">Participants</h2>
-    <p class="hint" style="margin:0.75rem 0">Invite someone by email. If they do not have a womgo account yet, the trip will show up for them when they sign up.
-    <br><br>Participants will receive an email the day before each day with items on the itinerary to be reminded of what to do the next day.
+    <h2 id="participants" class="section-title" style="margin-top:2rem"><?php echo womgo_te('tripedit.participants'); ?></h2>
+    <p class="hint" style="margin:0.75rem 0"><?php echo womgo_te('tripedit.participants_hint1'); ?>
+    <br><br><?php echo womgo_te('tripedit.participants_hint2'); ?>
     </p>
     <?php if ($memberError !== '') {
         womgo_flash('err', $memberError);
@@ -619,7 +688,7 @@ womgo_layout_start([
                 <span class="trip-member-name">
                     <?php echo womgo_h($label); ?>
                     <?php if ($isPending) { ?>
-                    <span class="trip-member-pending">Pending</span>
+                    <span class="trip-member-pending"><?php echo womgo_te('tripedit.pending'); ?></span>
                     <?php } ?>
                 </span>
                 <svg class="trip-member-chevron" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24"
@@ -631,7 +700,7 @@ womgo_layout_start([
         <?php } ?>
     </ul>
     <?php } else { ?>
-    <p class="hint" style="margin:0 0 0.75rem">No participants yet.</p>
+    <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('tripedit.no_participants'); ?></p>
     <?php } ?>
     <button type="button" class="trip-add-participant-link" id="tripAddMemberBtn"
             aria-haspopup="dialog" aria-controls="tripAddMemberDialog">
@@ -642,26 +711,26 @@ womgo_layout_start([
             <line x1="19" y1="8" x2="19" y2="14"/>
             <line x1="22" y1="11" x2="16" y2="11"/>
         </svg>
-        <span>Add participant</span>
+        <span><?php echo womgo_te('tripedit.add_participant'); ?></span>
     </button>
 
     <dialog class="trip-notif-dialog" id="tripAddMemberDialog" aria-labelledby="tripAddMemberTitle">
         <form method="post" action="trip-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>#participants"
               class="trip-notif-dialog__inner">
             <div class="trip-notif-dialog__head">
-                <h2 id="tripAddMemberTitle" class="trip-notif-dialog__title">Add participant</h2>
-                <button type="button" class="trip-notif-dialog__close" id="tripAddMemberClose" aria-label="Close">&times;</button>
+                <h2 id="tripAddMemberTitle" class="trip-notif-dialog__title"><?php echo womgo_te('tripedit.add_participant'); ?></h2>
+                <button type="button" class="trip-notif-dialog__close" id="tripAddMemberClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
             </div>
-            <p class="hint" style="margin:0 0 1rem">Invite someone by email. If they do not have a womgo account yet, the trip will show up for them when they sign up.</p>
+            <p class="hint" style="margin:0 0 1rem"><?php echo womgo_te('tripedit.participants_hint1'); ?></p>
             <input type="hidden" name="trip_action" value="add_member">
             <div class="field" style="margin-bottom:0.75rem">
-                <label for="member_email">Email address</label>
+                <label for="member_email"><?php echo womgo_te('tripedit.email'); ?></label>
                 <input type="email" id="member_email" name="member_email" required maxlength="255"
                        placeholder="friend@example.com" autocomplete="email">
             </div>
             <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
-                <button type="button" class="btn secondary" id="tripAddMemberCancel">Cancel</button>
-                <button type="submit" class="btn">Invite</button>
+                <button type="button" class="btn secondary" id="tripAddMemberCancel"><?php echo womgo_te('common.cancel'); ?></button>
+                <button type="submit" class="btn"><?php echo womgo_te('tripedit.invite'); ?></button>
             </div>
         </form>
     </dialog>
@@ -696,29 +765,29 @@ womgo_layout_start([
     <dialog class="trip-notif-dialog" id="tripMemberDialog" aria-labelledby="tripMemberTitle">
         <div class="trip-notif-dialog__inner">
             <div class="trip-notif-dialog__head">
-                <h2 id="tripMemberTitle" class="trip-notif-dialog__title">Participant</h2>
-                <button type="button" class="trip-notif-dialog__close" id="tripMemberClose" aria-label="Close">&times;</button>
+                <h2 id="tripMemberTitle" class="trip-notif-dialog__title"><?php echo womgo_te('tripedit.participant'); ?></h2>
+                <button type="button" class="trip-notif-dialog__close" id="tripMemberClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
             </div>
             <p class="trip-member-dialog-email" id="tripMemberEmail" style="margin:0 0 0.25rem"></p>
             <p class="hint" id="tripMemberRole" style="margin:0 0 1rem" hidden></p>
 
             <form method="post" action="trip-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>#participants"
                   id="tripMemberNotifForm">
-                <p class="hint" style="margin:0 0 0.75rem">Choose whether <span id="tripMemberWho">this participant</span> receives the daily reminder email the evening before each day that has planned items.</p>
+                <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_t('tripedit.notif_choose', ['who' => '<span id="tripMemberWho">' . womgo_te('tripedit.this_participant') . '</span>']); ?></p>
                 <input type="hidden" name="trip_action" value="set_notifications">
                 <input type="hidden" name="notif_user_id" id="tripMemberNotifUserId" value="">
                 <label class="trip-notif-option">
                     <input type="radio" name="digest_opt" value="in" id="tripMemberNotifIn" checked>
-                    <span><strong>Receive tomorrow’s plan emails</strong><br>
-                        <span class="hint">A reminder the evening before each day with items.</span></span>
+                    <span><strong><?php echo womgo_te('tripedit.notif_in_title'); ?></strong><br>
+                        <span class="hint"><?php echo womgo_te('tripedit.notif_in_desc'); ?></span></span>
                 </label>
                 <label class="trip-notif-option">
                     <input type="radio" name="digest_opt" value="out" id="tripMemberNotifOut">
-                    <span><strong>Don’t send these emails</strong><br>
-                        <span class="hint">Can be turned back on here at any time.</span></span>
+                    <span><strong><?php echo womgo_te('tripedit.notif_out_title'); ?></strong><br>
+                        <span class="hint"><?php echo womgo_te('tripedit.notif_out_desc'); ?></span></span>
                 </label>
                 <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
-                    <button type="submit" class="btn">Save notifications</button>
+                    <button type="submit" class="btn"><?php echo womgo_te('tripedit.save_notifications'); ?></button>
                 </div>
             </form>
 
@@ -727,7 +796,7 @@ womgo_layout_start([
                 <input type="hidden" name="trip_action" id="tripMemberRemoveAction" value="remove_member">
                 <input type="hidden" name="member_user_id" id="tripMemberRemoveUserId" value="">
                 <input type="hidden" name="member_invite_id" id="tripMemberRemoveInviteId" value="">
-                <button type="submit" class="btn danger block">Remove participant</button>
+                <button type="submit" class="btn danger block"><?php echo womgo_te('tripedit.remove_participant'); ?></button>
             </form>
         </div>
     </dialog>
@@ -760,7 +829,7 @@ womgo_layout_start([
 
         document.querySelectorAll('.trip-member-open').forEach(function (btn) {
             btn.addEventListener('click', function () {
-                var name = btn.getAttribute('data-name') || 'Participant';
+                var name = btn.getAttribute('data-name') || <?php echo json_encode(womgo_t('tripedit.participant'), JSON_UNESCAPED_UNICODE); ?>;
                 var email = btn.getAttribute('data-email') || '';
                 var role = btn.getAttribute('data-role') || 'active';
                 var userId = btn.getAttribute('data-user-id') || '';
@@ -770,8 +839,8 @@ womgo_layout_start([
                 if (titleEl) { titleEl.textContent = name; }
                 if (emailEl) { emailEl.textContent = email; }
                 if (roleEl) {
-                    if (role === 'owner') { roleEl.textContent = 'Trip owner'; roleEl.hidden = false; }
-                    else if (role === 'pending') { roleEl.textContent = 'Invitation pending'; roleEl.hidden = false; }
+                    if (role === 'owner') { roleEl.textContent = <?php echo json_encode(womgo_t('tripedit.trip_owner'), JSON_UNESCAPED_UNICODE); ?>; roleEl.hidden = false; }
+                    else if (role === 'pending') { roleEl.textContent = <?php echo json_encode(womgo_t('tripedit.invitation_pending'), JSON_UNESCAPED_UNICODE); ?>; roleEl.hidden = false; }
                     else { roleEl.hidden = true; }
                 }
 
@@ -794,7 +863,10 @@ womgo_layout_start([
                     if (removeUserId) { removeUserId.value = pending ? '' : userId; }
                     if (removeInviteId) { removeInviteId.value = pending ? inviteId : '0'; }
                     removeForm.onsubmit = function () {
-                        return confirm('Remove ' + name + (pending ? ' invitation' : ' as a participant') + '?');
+                        var tpl = pending
+                            ? <?php echo json_encode(womgo_t('tripedit.confirm_remove_invite'), JSON_UNESCAPED_UNICODE); ?>
+                            : <?php echo json_encode(womgo_t('tripedit.confirm_remove_member'), JSON_UNESCAPED_UNICODE); ?>;
+                        return confirm(tpl.replace('{name}', name));
                     };
                 }
 
@@ -812,12 +884,12 @@ womgo_layout_start([
 
 <?php if ($isEditing && $isOwner) { ?>
 <div class="card" style="margin-top:1.25rem;border-color:#fecaca;background:#fff7f7">
-    <h2 style="font-size:1rem;margin:0 0 0.5rem;color:#991b1b">Danger zone</h2>
-    <p class="hint" style="margin:0 0 0.75rem">Deleting a trip also removes all its planned items. This can't be undone.</p>
+    <h2 style="font-size:1rem;margin:0 0 0.5rem;color:#991b1b"><?php echo womgo_te('tripedit.danger_zone'); ?></h2>
+    <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('tripedit.danger_hint'); ?></p>
     <form method="post" action="trip-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>"
-        onsubmit="return confirm('Delete &quot;<?php echo womgo_h(addslashes($existing['name'])); ?>&quot; and all its plans?');">
+        onsubmit="return confirm(<?php echo womgo_h(json_encode(womgo_t('tripedit.confirm_delete', ['name' => $existing['name']]), JSON_UNESCAPED_UNICODE)); ?>);">
         <input type="hidden" name="trip_action" value="delete">
-        <button class="btn danger" type="submit">Delete this trip</button>
+        <button class="btn danger" type="submit"><?php echo womgo_te('tripedit.delete_trip'); ?></button>
     </form>
 </div>
 <?php }

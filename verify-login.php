@@ -65,10 +65,21 @@ if ($pending !== null) {
         $newUserId = (string) $alreadyVerified;
     } else {
         $newUserId = womgo_uuid_v4();
+        // Locale chosen during registration (from the registrant's OS/browser),
+        // falling back to the locale resolved for this request.
+        $pendingLocale = (isset($pending['locale']) && is_string($pending['locale']) && $pending['locale'] !== '')
+            ? $pending['locale']
+            : (function_exists('womgo_locale') ? womgo_locale() : womgo_default_locale());
+        $userHasLocaleCol = womgo_db_add_column_if_missing($pdo, 'users', 'locale', 'VARCHAR(8) NULL DEFAULT NULL AFTER email');
         try {
             $pdo->beginTransaction();
-            $pdo->prepare('INSERT INTO users (id, name, email) VALUES (?, ?, ?)')
-                ->execute([$newUserId, $pending['name'], $pending['email']]);
+            if ($userHasLocaleCol && isset(womgo_supported_locales()[$pendingLocale])) {
+                $pdo->prepare('INSERT INTO users (id, name, email, locale) VALUES (?, ?, ?, ?)')
+                    ->execute([$newUserId, $pending['name'], $pending['email'], $pendingLocale]);
+            } else {
+                $pdo->prepare('INSERT INTO users (id, name, email) VALUES (?, ?, ?)')
+                    ->execute([$newUserId, $pending['name'], $pending['email']]);
+            }
             if (!womgo_pending_registration_mark_user($pdo, $pending['id'], $newUserId)) {
                 $pdo->rollBack();
                 womgo_verify_login_redirect_error('used');

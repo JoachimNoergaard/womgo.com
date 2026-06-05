@@ -22,14 +22,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'create') {
         $name = trim((string) ($_POST['name'] ?? ''));
         if ($name === '') {
-            $error = 'Give your packing list a name.';
+            $error = womgo_t('packing.err_name');
         } else {
             $newId = womgo_create_packing_list($pdo, $user['id'], $name);
             if ($newId !== null) {
                 header('Location: packing-list.php?id=' . rawurlencode($newId), true, 303);
                 exit;
             }
-            $error = 'Could not create the list. Please try again.';
+            $error = womgo_t('packing.err_create');
         }
     } elseif ($action === 'delete') {
         $listId = womgo_parse_uuid_param($_POST['list_id'] ?? '');
@@ -53,16 +53,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $lists = womgo_list_packing_lists($pdo, $user['id']);
 
 womgo_layout_start([
-    'title' => 'Packing lists — womgo',
+    'title' => womgo_t('packing.title_lists'),
     'brandWordmark' => true,
 ]);
 ?>
 <div class="page-header-row">
     <div>
-        <h1 class="page-title">Packing lists</h1>
-        <p class="page-subtitle">Build reusable checklists with sections and items, and tick things off as you pack.</p>
+        <h1 class="page-title"><?php echo womgo_te('nav.packing_lists'); ?></h1>
+        <p class="page-subtitle"><?php echo womgo_te('packing.subtitle'); ?></p>
     </div>
-    <button type="button" class="btn" id="packingNewBtn" aria-haspopup="dialog" aria-controls="packingNewDialog">+ New list</button>
+    <button type="button" class="btn" id="packingNewBtn" aria-haspopup="dialog" aria-controls="packingNewDialog"><?php echo womgo_te('packing.new_list'); ?></button>
 </div>
 
 <?php if ($error !== '') {
@@ -71,9 +71,9 @@ womgo_layout_start([
 
 <?php if ($lists === []) { ?>
 <div class="trips-empty">
-    <h2>No packing lists yet</h2>
-    <p>Create a list for your next trip — group items into sections like “Clothes”, “Toiletries” or “Documents”.</p>
-    <p style="margin-top:1rem"><button type="button" class="btn" id="packingNewBtnEmpty">Create my first list</button></p>
+    <h2><?php echo womgo_te('packing.empty_title'); ?></h2>
+    <p><?php echo womgo_te('packing.empty_body'); ?></p>
+    <p style="margin-top:1rem"><button type="button" class="btn" id="packingNewBtnEmpty"><?php echo womgo_te('packing.empty_cta'); ?></button></p>
 </div>
 <?php } else { ?>
 <ul class="packing-lists">
@@ -87,8 +87,8 @@ womgo_layout_start([
         <a class="packing-list-card__main" href="packing-list.php?id=<?php echo $idQ; ?>">
             <h2 class="packing-list-card__name"><?php echo womgo_h($l['name']); ?></h2>
             <p class="packing-list-card__meta">
-                <?php echo (int) $l['section_count']; ?> section<?php echo $l['section_count'] === 1 ? '' : 's'; ?>
-                · <?php echo $done; ?>/<?php echo $total; ?> packed
+                <?php echo womgo_te((int) $l['section_count'] === 1 ? 'packing.sections_one' : 'packing.sections_many', ['n' => (int) $l['section_count']]); ?>
+                · <?php echo womgo_te('packing.packed', ['done' => $done, 'total' => $total]); ?>
             </p>
             <span class="packing-progress" aria-hidden="true">
                 <span class="packing-progress__bar" style="width:<?php echo $pct; ?>%"></span>
@@ -98,7 +98,7 @@ womgo_layout_start([
             <form method="post" action="packing-lists.php" class="packing-inline-form">
                 <input type="hidden" name="action" value="copy">
                 <input type="hidden" name="list_id" value="<?php echo womgo_h($l['id']); ?>">
-                <button type="submit" class="packing-icon-btn" aria-label="Copy list" title="Copy list">
+                <button type="submit" class="packing-icon-btn" aria-label="<?php echo womgo_te('packing.copy_list'); ?>" title="<?php echo womgo_te('packing.copy_list'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
@@ -107,10 +107,10 @@ womgo_layout_start([
                 </button>
             </form>
             <form method="post" action="packing-lists.php" class="packing-inline-form"
-                  onsubmit="return confirm('Delete the list &quot;<?php echo womgo_h(addslashes($l['name'])); ?>&quot; and all its items?');">
+                  onsubmit="return confirm(<?php echo womgo_h(json_encode(womgo_t('packing.confirm_delete_list', ['name' => $l['name']]), JSON_UNESCAPED_UNICODE)); ?>);">
                 <input type="hidden" name="action" value="delete">
                 <input type="hidden" name="list_id" value="<?php echo womgo_h($l['id']); ?>">
-                <button type="submit" class="packing-icon-btn" aria-label="Delete list" title="Delete list">
+                <button type="submit" class="packing-icon-btn" aria-label="<?php echo womgo_te('packing.delete_list'); ?>" title="<?php echo womgo_te('packing.delete_list'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M3 6h18"/>
@@ -130,18 +130,18 @@ womgo_layout_start([
 <dialog class="trip-notif-dialog" id="packingNewDialog" aria-labelledby="packingNewTitle">
     <form method="post" action="packing-lists.php" class="trip-notif-dialog__inner">
         <div class="trip-notif-dialog__head">
-            <h2 id="packingNewTitle" class="trip-notif-dialog__title">New packing list</h2>
-            <button type="button" class="trip-notif-dialog__close" id="packingNewClose" aria-label="Close">&times;</button>
+            <h2 id="packingNewTitle" class="trip-notif-dialog__title"><?php echo womgo_te('packing.new_list_title'); ?></h2>
+            <button type="button" class="trip-notif-dialog__close" id="packingNewClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
         </div>
         <input type="hidden" name="action" value="create">
         <div class="field" style="margin-bottom:0.75rem">
-            <label for="packing_list_name">List name</label>
+            <label for="packing_list_name"><?php echo womgo_te('packing.list_name'); ?></label>
             <input type="text" id="packing_list_name" name="name" required maxlength="160"
-                   placeholder="e.g. Summer holiday" autocomplete="off">
+                   placeholder="<?php echo womgo_te('packing.list_name_ph'); ?>" autocomplete="off">
         </div>
         <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
-            <button type="button" class="btn secondary" id="packingNewCancel">Cancel</button>
-            <button type="submit" class="btn">Create list</button>
+            <button type="button" class="btn secondary" id="packingNewCancel"><?php echo womgo_te('common.cancel'); ?></button>
+            <button type="submit" class="btn"><?php echo womgo_te('packing.create_list'); ?></button>
         </div>
     </form>
 </dialog>

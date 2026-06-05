@@ -229,7 +229,7 @@ function womgo_ensure_logged_in_user(): void
 $GLOBALS['womgo_cached_user_row'] = null;
 
 /**
- * @return array{id:string,name:string,email:string,created_at:string,last_login_at:?string}|null
+ * @return array{id:string,name:string,email:string,locale:?string,created_at:string,last_login_at:?string}|null
  */
 function womgo_current_user_row(PDO $pdo): ?array
 {
@@ -240,17 +240,23 @@ function womgo_current_user_row(PDO $pdo): ?array
     if ($GLOBALS['womgo_cached_user_row'] !== null) {
         return $GLOBALS['womgo_cached_user_row'];
     }
-    $st = $pdo->prepare('SELECT id, name, email, created_at, last_login_at FROM users WHERE id = ?');
+    $hasLocale = womgo_db_has_column($pdo, 'users', 'locale');
+    $cols = 'id, name, email, created_at, last_login_at' . ($hasLocale ? ', locale' : '');
+    $st = $pdo->prepare('SELECT ' . $cols . ' FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
     if ($row === false) {
         $_SESSION = [];
         return null;
     }
+    $locale = $hasLocale && $row['locale'] !== null && (string) $row['locale'] !== ''
+        ? (string) $row['locale']
+        : null;
     $GLOBALS['womgo_cached_user_row'] = [
         'id' => (string) $row['id'],
         'name' => (string) $row['name'],
         'email' => (string) $row['email'],
+        'locale' => $locale,
         'created_at' => (string) $row['created_at'],
         'last_login_at' => $row['last_login_at'] === null ? null : (string) $row['last_login_at'],
     ];

@@ -16,84 +16,116 @@ $baseUrl = womgo_public_base_url();
 $tripUrl = $trip !== null ? $baseUrl . '/trip.php?id=' . rawurlencode($trip['id']) : '';
 $formatUrl = $baseUrl . '/itinerary-format.php';
 $importHref = 'import-itinerary.php' . ($trip !== null ? '?trip=' . rawurlencode($trip['id']) : '');
-$backHref = $trip !== null ? 'trip.php?id=' . rawurlencode($trip['id']) : 'index.php';
+if ($trip !== null) {
+    $backHref = 'trip.php?id=' . rawurlencode($trip['id']);
+} else {
+    $qBack = array_filter([
+        'dest' => trim((string) ($_GET['dest'] ?? '')),
+        'start' => trim((string) ($_GET['start'] ?? '')),
+        'end' => trim((string) ($_GET['end'] ?? '')),
+        'duration' => trim((string) ($_GET['duration'] ?? '')),
+        'desc' => trim((string) ($_GET['desc'] ?? '')),
+    ], static fn ($v) => $v !== '');
+    $backHref = $qBack !== [] ? 'plan-trip-ai.php?' . http_build_query($qBack) : 'index.php';
+}
 
 $tripName = $trip !== null ? (string) $trip['name'] : '';
 $tripDest = $trip !== null ? trim((string) ($trip['destination'] ?? '')) : '';
 $tripStart = $trip !== null ? (string) ($trip['start_date'] ?? '') : '';
 $tripEnd = $trip !== null ? (string) ($trip['end_date'] ?? '') : '';
 
+// The "plan a trip with AI" questionnaire seeds the prompt with a destination,
+// optional dates / free-text duration and a description. These can arrive both
+// when no trip exists yet and alongside a freshly created trip (?trip=...).
+$qDest = trim((string) ($_GET['dest'] ?? ''));
+$qStart = trim((string) ($_GET['start'] ?? ''));
+$qEnd = trim((string) ($_GET['end'] ?? ''));
+$qDuration = trim((string) ($_GET['duration'] ?? ''));
+$qDesc = trim((string) ($_GET['desc'] ?? ''));
+
 // Build a suggested, editable prompt the traveller can paste into any AI assistant.
 $lines = [];
-$lines[] = "I'm planning a trip and I'd like your help putting together an itinerary.";
+$lines[] = womgo_t('planai.prompt_intro');
 $lines[] = '';
-if ($tripName !== '') {
-    $intro = 'Trip: ' . $tripName;
+// Show the trip name only for the "plan with AI from an existing trip" flow;
+// the questionnaire flow uses an explicit destination line instead.
+if ($tripName !== '' && $qDest === '') {
+    $intro = womgo_t('planai.prompt_trip', ['name' => $tripName]);
     if ($tripDest !== '') {
         $intro .= ' (' . $tripDest . ')';
     }
     $lines[] = $intro;
 }
+if ($qDest !== '') {
+    $lines[] = womgo_t('planai.prompt_destination', ['dest' => $qDest]);
+}
 if ($tripStart !== '') {
-    $lines[] = 'Dates: ' . $tripStart . ($tripEnd !== '' ? ' to ' . $tripEnd : '');
+    $dates = $tripStart . ($tripEnd !== '' ? ' ' . womgo_t('planai.prompt_dates_to') . ' ' . $tripEnd : '');
+    $lines[] = womgo_t('planai.prompt_dates', ['dates' => $dates]);
+} elseif ($qStart !== '') {
+    $dates = $qStart . ($qEnd !== '' ? ' ' . womgo_t('planai.prompt_dates_to') . ' ' . $qEnd : '');
+    $lines[] = womgo_t('planai.prompt_dates', ['dates' => $dates]);
+} elseif ($qDuration !== '') {
+    $lines[] = womgo_t('planai.prompt_duration', ['duration' => $qDuration]);
+}
+if ($qDesc !== '') {
+    $lines[] = womgo_t('planai.prompt_desc', ['desc' => $qDesc]);
 }
 if ($tripUrl !== '') {
-    $lines[] = 'Trip page (open it for more details): ' . $tripUrl;
+    $lines[] = womgo_t('planai.prompt_trip_page', ['url' => $tripUrl]);
 }
 $lines[] = '';
-$lines[] = 'Please suggest:';
-$lines[] = '- Things to do (sightseeing, activities, day trips)';
-$lines[] = '- Places to sleep (accommodation)';
-$lines[] = '- Places to eat and drink (restaurants, cafes, bars)';
+$lines[] = womgo_t('planai.prompt_please_suggest');
+$lines[] = womgo_t('planai.prompt_things');
+$lines[] = womgo_t('planai.prompt_sleep');
+$lines[] = womgo_t('planai.prompt_eat');
 $lines[] = '';
-$lines[] = 'Return your suggestions as JSON that exactly follows the import format described in this file:';
+$lines[] = womgo_t('planai.prompt_json');
 $lines[] = $formatUrl;
 $lines[] = '';
-$lines[] = 'Return only the JSON (no extra commentary) so I can paste it straight into womgo.';
+$lines[] = womgo_t('planai.prompt_language');
+$lines[] = womgo_t('planai.prompt_only_json');
 
 $prompt = implode("\n", $lines);
 
 womgo_layout_start([
-    'title' => 'Let AI help you plan the trip — womgo',
+    'title' => womgo_t('planai.title'),
     'brandWordmark' => true,
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
-    <a class="page-header-back" href="<?php echo womgo_h($backHref); ?>" aria-label="Back">
+    <a class="page-header-back" href="<?php echo womgo_h($backHref); ?>" aria-label="<?php echo womgo_te('common.back'); ?>">
         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"/>
         </svg>
     </a>
     <div>
-        <h1 class="page-title">Let AI help you plan the trip</h1>
+        <h1 class="page-title"><?php echo womgo_te('trip.plan_with_ai'); ?></h1>
         <p class="page-subtitle">
-            Ask your favourite AI assistant (ChatGPT, Claude, Gemini, …) <br/>to suggest things to do and
-            places to sleep and eat, then import its answer into your trip.
+            <?php echo womgo_t('planai.subtitle'); ?>
         </p>
     </div>
 </div>
 
 <div class="card card-lg">
     <ol class="plan-ai-steps">
-        <li>Copy the prompt below — tweak it first if you like.</li>
-        <li>Paste it into your favourite AI assistant and let it reply.</li>
-        <li>Copy the JSON it returns and <a href="<?php echo womgo_h($importHref); ?>">import it into your trip</a>.</li>
+        <li><?php echo womgo_te('planai.step1'); ?></li>
+        <li><?php echo womgo_te('planai.step2'); ?></li>
+        <li><?php echo womgo_t('planai.step3', ['link' => '<a href="' . womgo_h($importHref) . '">' . womgo_te('planai.step3_link') . '</a>']); ?></li>
     </ol>
 
     <div class="field" style="margin-top:1.25rem">
-        <label for="aiPrompt">Suggested prompt</label>
+        <label for="aiPrompt"><?php echo womgo_te('planai.suggested_prompt'); ?></label>
         <textarea id="aiPrompt" rows="15" spellcheck="false"
                   style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9rem"><?php echo womgo_h($prompt); ?></textarea>
     </div>
     <div class="btn-row" style="margin-top:0.75rem">
-        <button type="button" class="btn" id="aiPromptCopy">Copy prompt</button>
-        <a class="btn secondary" href="<?php echo womgo_h($importHref); ?>">Go to import</a>
+        <button type="button" class="btn" id="aiPromptCopy"><?php echo womgo_te('planai.copy_prompt'); ?></button>
+        <a class="btn secondary" href="<?php echo womgo_h($importHref); ?>"><?php echo womgo_te('planai.go_to_import'); ?></a>
     </div>
     <p class="hint" style="margin:1rem 0 0">
-        The prompt points the AI at a plain-text
-        <a href="<?php echo womgo_h($formatUrl); ?>" target="_blank" rel="noopener">data format file</a>
-        that tells it exactly how to structure its answer for importing.
+        <?php echo womgo_t('planai.hint', ['link' => '<a href="' . womgo_h($formatUrl) . '" target="_blank" rel="noopener">' . womgo_te('planai.hint_link') . '</a>']); ?>
     </p>
 </div>
 
@@ -106,7 +138,7 @@ womgo_layout_start([
         var done = function () {
             var orig = btn.getAttribute('data-label') || btn.textContent;
             btn.setAttribute('data-label', orig);
-            btn.textContent = 'Copied!';
+            btn.textContent = <?php echo json_encode(womgo_t('planai.copied'), JSON_UNESCAPED_UNICODE); ?>;
             setTimeout(function () { btn.textContent = btn.getAttribute('data-label'); }, 1500);
         };
         ta.focus();

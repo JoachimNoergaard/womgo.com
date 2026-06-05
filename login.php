@@ -30,7 +30,7 @@ if ($awaitingLoginVerify) {
 }
 
 if (!empty($_SESSION['womgo_flash_login_cancelled'])) {
-    $flashOk = 'Sign-in cancelled — you can try again with a different email.';
+    $flashOk = womgo_t('login.cancelled');
     unset($_SESSION['womgo_flash_login_cancelled']);
 }
 
@@ -41,19 +41,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $formLoginEmail = trim((string) ($_POST['login_email'] ?? ''));
         $rememberDevice = womgo_post_wants_remember_device();
         if ($formLoginEmail === '' || filter_var($formLoginEmail, FILTER_VALIDATE_EMAIL) === false) {
-            $error = 'Please enter a valid email address.';
+            $error = womgo_t('login.err_email');
         } else {
             $user = womgo_find_user_by_email($pdo, $formLoginEmail);
             if ($user === null) {
-                $error = 'We don\'t have an account for that email yet.';
+                $error = womgo_t('login.err_no_account');
                 $showRegisterPrompt = true;
             } else {
                 try {
                     $issued = womgo_login_token_issue($pdo, $user['id'], $rememberDevice, $return);
                     $plain = $issued['plain'];
-                    $send = womgo_login_token_send_email($user['email'], $user['name'], $plain);
+                    $send = womgo_login_token_send_email($user['email'], $user['name'], $plain, womgo_user_locale_for_id($pdo, $user['id']) ?? womgo_locale());
                     if (!$send['ok']) {
-                        $error = 'Could not send the email: ' . $send['error'];
+                        $error = womgo_t('login.err_send', ['error' => $send['error']]);
                     } else {
                         $tokenId = $issued['id'];
                         $_SESSION['womgo_pending_verify'] = [
@@ -66,7 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $awaitingLoginVerify = true;
                     }
                 } catch (PDOException $e) {
-                    $error = 'Could not save the sign-in token — please try again.';
+                    $error = womgo_t('login.err_token');
                 }
             }
         }
@@ -113,7 +113,7 @@ $registerWithEmailHref = $formLoginEmail !== ''
 $registerWithEmailHrefEsc = htmlspecialchars($registerWithEmailHref, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
 womgo_layout_start([
-    'title' => 'Sign in — womgo',
+    'title' => womgo_t('login.title'),
     'bodyClass' => 'auth-page login-page ' . womgo_auth_background_class(),
     'hideHeader' => true,
 ]);
@@ -128,13 +128,13 @@ womgo_layout_start([
             womgo_flash('ok', $flashOk);
         } ?>
         <?php if ($verifyErr === 'expired') {
-            womgo_flash('err', 'That sign-in link has expired — please request a new one below.');
+            womgo_flash('err', womgo_t('login.err_link_expired'));
         } elseif ($verifyErr === 'used') {
-            womgo_flash('err', 'That sign-in link has already been used.');
+            womgo_flash('err', womgo_t('login.err_link_used'));
         } elseif ($verifyErr === 'invalid') {
-            womgo_flash('err', 'That sign-in link is not valid.');
+            womgo_flash('err', womgo_t('login.err_link_invalid'));
         } elseif ($verifyErr === 'conflict') {
-            womgo_flash('err', 'That email is already linked to another account.');
+            womgo_flash('err', womgo_t('login.err_link_conflict'));
         } ?>
 
         <?php if ($error !== '') {
@@ -144,34 +144,36 @@ womgo_layout_start([
         <?php if ($awaitingLoginVerify) {
             $verifyPollDurationMs = (int) WOMGO_LOGIN_TOKEN_TTL_MINUTES * 60 * 1000;
             ?>
-        <h1 class="auth-title">Check your email</h1>
-        <p class="auth-sub">We sent a sign-in link to <strong><?php echo womgo_h($loginLinkSentEmail); ?></strong>. Open it on your phone or any device — keep this page open on your computer and we'll sign you in here automatically.</p>
-        <p class="auth-hint auth-verify-poll-status" id="authVerifyPollStatus" aria-live="polite">Waiting for you to open the link…</p>
+        <h1 class="auth-title"><?php echo womgo_te('login.check_email'); ?></h1>
+        <p class="auth-sub"><?php echo womgo_t('login.sent_to', ['email' => '<strong>' . womgo_h($loginLinkSentEmail) . '</strong>']); ?></p>
+        <p class="auth-hint auth-verify-poll-status" id="authVerifyPollStatus" aria-live="polite"><?php echo womgo_te('login.waiting'); ?></p>
 
         <form method="post" action="login.php?return=<?php echo $returnQ; ?>" id="authVerifyPollForm"
             data-verify-poll-duration-ms="<?php echo $verifyPollDurationMs; ?>"
             data-verify-poll-interval-ms="5000"
             style="margin:0 0 0.75rem">
             <input type="hidden" name="login_action" value="verify_check">
-            <button class="btn block" type="submit" name="verify_manual" value="1">I've clicked the link</button>
+            <button class="btn block" type="submit" name="verify_manual" value="1"><?php echo womgo_te('login.clicked'); ?></button>
         </form>
         <?php if ($verifyNotYet) {
-            womgo_flash('err', 'We haven\'t seen the link being opened yet. Open the email and click the button, then try again.');
+            womgo_flash('err', womgo_t('login.not_seen'));
         } ?>
-        <p class="auth-hint">The link expires after <?php echo (int) WOMGO_LOGIN_TOKEN_TTL_MINUTES; ?> minutes. Didn't get the email? Check spam, or
-            <a href="<?php echo htmlspecialchars('login.php?return=' . rawurlencode($return), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); ?>">try again</a>.</p>
+        <p class="auth-hint"><?php echo womgo_t('login.expires', [
+            'minutes' => (int) WOMGO_LOGIN_TOKEN_TTL_MINUTES,
+            'link' => '<a href="' . htmlspecialchars('login.php?return=' . rawurlencode($return), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . womgo_te('login.try_again') . '</a>',
+        ]); ?></p>
 
         <form method="post" action="login.php?return=<?php echo $returnQ; ?>" style="margin:0.75rem 0 0">
             <input type="hidden" name="login_action" value="cancel_login">
-            <button type="submit" class="btn secondary block">Use a different email</button>
+            <button type="submit" class="btn secondary block"><?php echo womgo_te('login.use_different'); ?></button>
         </form>
         <?php } else { ?>
-        <h1 class="auth-title">Sign in to plan your next trip</h1>
-        <p class="auth-sub">Enter your email and we'll send you a sign-in link.</p>
+        <h1 class="auth-title"><?php echo womgo_te('login.heading'); ?></h1>
+        <p class="auth-sub"><?php echo womgo_te('login.subtitle'); ?></p>
         <form method="post" action="login.php?return=<?php echo $returnQ; ?>" novalidate>
             <input type="hidden" name="login_action" value="send_link">
             <div class="field">
-                <label for="login_email">Email address</label>
+                <label for="login_email"><?php echo womgo_te('login.email_label'); ?></label>
                 <input type="email" id="login_email" name="login_email" required maxlength="255"
                     autocomplete="email" inputmode="email"
                     value="<?php echo womgo_h($formLoginEmail); ?>"
@@ -180,18 +182,18 @@ womgo_layout_start([
             <div class="field">
                 <label class="check-row">
                     <input type="checkbox" name="stay_logged_in" value="1">
-                    <span>Keep me signed in on this device</span>
+                    <span><?php echo womgo_te('login.keep_signed_in'); ?></span>
                 </label>
             </div>
             <?php if ($showRegisterPrompt) { ?>
                 <div class="auth-register-offer">
-                    <p>No account for <strong><?php echo womgo_h($formLoginEmail); ?></strong> yet.</p>
-                    <a class="btn secondary block" href="<?php echo $registerWithEmailHrefEsc; ?>">Create account with this email</a>
+                    <p><?php echo womgo_t('login.no_account_for', ['email' => '<strong>' . womgo_h($formLoginEmail) . '</strong>']); ?></p>
+                    <a class="btn secondary block" href="<?php echo $registerWithEmailHrefEsc; ?>"><?php echo womgo_te('login.create_with_email'); ?></a>
                 </div>
             <?php } ?>
-            <button class="btn block" type="submit">Send me a sign-in link</button>
+            <button class="btn block" type="submit"><?php echo womgo_te('login.send_link'); ?></button>
         </form>
-        <p class="auth-hint" style="margin-top:1rem">New to womgo? <a href="<?php echo $registerHrefEsc; ?>">Create an account</a>.</p>
+        <p class="auth-hint" style="margin-top:1rem"><?php echo womgo_t('login.new_here', ['link' => '<a href="' . $registerHrefEsc . '">' . womgo_te('login.create_account') . '</a>']); ?></p>
         <?php } ?>
     </div>
 </div>

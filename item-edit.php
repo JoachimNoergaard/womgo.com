@@ -24,7 +24,7 @@ if ($itemId !== null) {
     $existing = womgo_get_trip_item($pdo, $itemId);
     if ($existing === null) {
         http_response_code(404);
-        echo 'Itinerary item not found.';
+        echo womgo_te('itemedit.not_found');
         exit;
     }
     $trip = womgo_require_trip_edit($pdo, $existing['trip_id'], $user['id']);
@@ -32,7 +32,7 @@ if ($itemId !== null) {
     $trip = womgo_require_trip_edit($pdo, $tripIdParam, $user['id']);
 } else {
     http_response_code(400);
-    echo 'Missing trip or item id.';
+    echo womgo_te('itemedit.missing_id');
     exit;
 }
 
@@ -147,42 +147,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formDurationMinutes = trim((string) ($_POST['duration_minutes'] ?? ''));
 
     if ($formTitle === '') {
-        $error = 'Please give the itinerary item a title.';
+        $error = womgo_t('itemedit.err_title');
     } else {
         $typeNorm = womgo_normalize_item_type($formType);
         if ($typeNorm === null) {
-            $error = 'Please choose a valid type.';
+            $error = womgo_t('itemedit.err_type');
         }
         $dateNorm = $formDate === '' ? null : womgo_parse_date_input($formDate);
         if ($error === '' && $formDate !== '' && $dateNorm === null) {
-            $error = 'That date is not valid.';
+            $error = womgo_t('itemedit.err_date');
         }
         $timeNorm = null;
         if ($error === '' && $formTime !== '') {
             $timeNorm = womgo_parse_time_input($formTime);
             if ($timeNorm === null) {
-                $error = 'That time is not valid.';
+                $error = womgo_t('itemedit.err_time');
             }
         }
         $transportModeNorm = null;
         if ($error === '' && $typeNorm === 'transport') {
             $transportModeNorm = womgo_normalize_transport_mode($formTransportMode);
             if ($transportModeNorm === null) {
-                $error = 'Please choose a transport mode.';
+                $error = womgo_t('itemedit.err_mode');
             }
         }
         $flightNumberNorm = null;
         if ($error === '' && $typeNorm === 'transport' && $transportModeNorm === 'flight' && $formFlightNumber !== '') {
             $flightNumberNorm = womgo_normalize_flight_number($formFlightNumber);
             if ($flightNumberNorm === null) {
-                $error = 'Flight number is not valid (e.g. DE6632).';
+                $error = womgo_t('itemedit.err_flight');
             }
         }
         $websiteNorm = null;
         if ($error === '' && $formWebsite !== '') {
             $websiteNorm = womgo_normalize_external_url($formWebsite);
             if ($websiteNorm === null) {
-                $error = 'Website link is not valid (e.g. https://example.com).';
+                $error = womgo_t('itemedit.err_website');
             }
         }
         $endDateNorm = null;
@@ -192,10 +192,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $endDateNorm = womgo_date_add_days($dateNorm, 1);
             }
             if ($formEndDate !== '' && $endDateNorm === null) {
-                $error = 'End date is not valid.';
+                $error = womgo_t('itemedit.err_end_date');
             }
             if ($error === '' && $dateNorm !== null && $endDateNorm !== null && $endDateNorm < $dateNorm) {
-                $error = 'End date can\'t be before the check-in date.';
+                $error = womgo_t('itemedit.err_end_before');
             }
         }
         $durationNorm = null;
@@ -203,7 +203,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 $durationNorm = womgo_parse_duration_minutes($formDurationHours, $formDurationMinutes);
             } catch (InvalidArgumentException $e) {
-                $error = 'Duration is not valid (use hours 0–999 and minutes 0–59).';
+                $error = womgo_t('itemedit.err_duration');
             }
         }
 
@@ -316,21 +316,21 @@ $isEditing = $existing !== null;
 $isNewItem = !$isEditing;
 
 womgo_layout_start([
-    'title' => ($isEditing ? 'Edit itinerary item' : 'Add to itinerary') . ' — ' . $trip['name'] . ' — womgo',
+    'title' => ($isEditing ? womgo_t('itemedit.title_edit') : womgo_t('itemedit.title_add')) . ' — ' . $trip['name'] . ' — womgo',
     'brandWordmark' => true,
     'brandWatermark' => true,
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
-    <a class="page-header-back" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>" aria-label="Back">
+    <a class="page-header-back" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>" aria-label="<?php echo womgo_h(womgo_t('common.back')); ?>">
         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"/>
         </svg>
     </a>
     <div>
-        <h1 class="page-title"><?php echo $isEditing ? 'Edit itinerary item' : 'Add to itinerary'; ?></h1>
-        <p class="page-subtitle">For <a href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>"><?php echo womgo_h($trip['name']); ?></a></p>
+        <h1 class="page-title"><?php echo womgo_te($isEditing ? 'itemedit.title_edit' : 'itemedit.title_add'); ?></h1>
+        <p class="page-subtitle"><?php echo womgo_t('itemedit.for', ['link' => '<a href="trip.php?id=' . womgo_h(rawurlencode($trip['id'])) . '">' . womgo_h($trip['name']) . '</a>']); ?></p>
     </div>
 </div>
 
@@ -341,24 +341,24 @@ womgo_layout_start([
 <div class="card card-lg">
     <form id="item-edit-form" method="post" action="item-edit.php<?php echo $isEditing ? '?id=' . womgo_h(rawurlencode($existing['id'])) : '?trip=' . womgo_h(rawurlencode($trip['id'])); ?>" novalidate enctype="multipart/form-data">
         <div class="field">
-            <label for="title">Title</label>
+            <label for="title"><?php echo womgo_te('itemedit.field_title'); ?></label>
             <input type="text" id="title" name="title" required maxlength="200"
                 value="<?php echo womgo_h($formTitle); ?>"
-                placeholder="e.g. Flight to Lisbon, Dinner at Belcanto" autofocus>
+                placeholder="<?php echo womgo_h(womgo_t('itemedit.title_ph')); ?>" autofocus>
         </div>
         <?php
         $selType = womgo_normalize_item_type((string) $formType) ?? 'activity';
         ?>
         <div class="field">
-            <label for="item_type">Type</label>
+            <label for="item_type"><?php echo womgo_te('itemedit.type'); ?></label>
             <select id="item_type" name="item_type" required>
                 <?php
                 $typeOptions = [
-                    'transport' => 'Transport',
-                    'accommodation' => 'Accommodation',
-                    'restaurant' => 'Eat and drink',
-                    'activity' => 'Activity',
-                    'other' => 'Other',
+                    'transport' => womgo_t('type.transport'),
+                    'accommodation' => womgo_t('type.accommodation'),
+                    'restaurant' => womgo_t('type.restaurant'),
+                    'activity' => womgo_t('type.activity'),
+                    'other' => womgo_t('type.other'),
                 ];
                 foreach ($typeOptions as $k => $label) {
                     $sel = $selType === $k ? ' selected' : '';
@@ -368,96 +368,96 @@ womgo_layout_start([
             </select>
         </div>
         <div class="field" id="transportModeField" style="<?php echo ($selType === 'transport') ? '' : 'display:none'; ?>">
-            <label for="transport_mode">Transport mode</label>
+            <label for="transport_mode"><?php echo womgo_te('itemedit.transport_mode'); ?></label>
             <select id="transport_mode" name="transport_mode">
                 <?php
                 $modeLabels = [
-                    'own_car' => 'Own car',
-                    'flight' => 'Flight',
-                    'ferry' => 'Ferry',
-                    'train' => 'Train',
-                    'bicycle' => 'Bicycle',
-                    'rented_car' => 'Rented car',
-                    'taxi' => 'Taxi',
-                    'other' => 'Other',
+                    'own_car' => womgo_t('itemedit.mode_own_car'),
+                    'flight' => womgo_t('itemedit.mode_flight'),
+                    'ferry' => womgo_t('itemedit.mode_ferry'),
+                    'train' => womgo_t('itemedit.mode_train'),
+                    'bicycle' => womgo_t('itemedit.mode_bicycle'),
+                    'rented_car' => womgo_t('itemedit.mode_rented_car'),
+                    'taxi' => womgo_t('itemedit.mode_taxi'),
+                    'other' => womgo_t('itemedit.mode_other'),
                 ];
                 $selMode = womgo_normalize_transport_mode((string) $formTransportMode) ?? '';
-                echo '<option value="">Choose…</option>';
+                echo '<option value="">' . womgo_h(womgo_t('itemedit.choose')) . '</option>';
                 foreach ($modeLabels as $k => $label) {
                     $sel = $selMode === $k ? ' selected' : '';
                     echo '<option value="' . womgo_h($k) . '"' . $sel . '>' . womgo_h($label) . '</option>';
                 }
                 ?>
             </select>
-            <p class="hint" style="margin:0.4rem 0 0">Only required for transport items.</p>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.mode_hint'); ?></p>
         </div>
         <div class="field" id="flightNumberField" style="<?php echo ($selType === 'transport' && $selMode === 'flight') ? '' : 'display:none'; ?>">
-            <label for="flight_number">Flight number</label>
+            <label for="flight_number"><?php echo womgo_te('itemedit.flight_number'); ?></label>
             <input type="text" id="flight_number" name="flight_number" maxlength="16"
                 value="<?php echo womgo_h((string) $formFlightNumber); ?>"
-                placeholder="e.g. DE6632" autocapitalize="characters" spellcheck="false">
-            <p class="hint" style="margin:0.4rem 0 0">Optional. Shown as a link to flight status on the trip page.</p>
+                placeholder="<?php echo womgo_h(womgo_t('itemedit.flight_ph')); ?>" autocapitalize="characters" spellcheck="false">
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.flight_hint'); ?></p>
         </div>
         <div class="field-grid">
             <div class="field">
-                <label for="item_date" id="itemDateLabel">Date</label>
-                <input type="date" id="item_date" name="item_date"
+                <label for="item_date" id="itemDateLabel"><?php echo womgo_te('itemedit.date'); ?></label>
+                <input type="date" id="item_date" name="item_date" lang="<?php echo womgo_h(womgo_date_input_lang()); ?>"
                     value="<?php echo womgo_h((string) $formDate); ?>">
             </div>
             <div class="field">
-                <label for="item_time">Time</label>
+                <label for="item_time"><?php echo womgo_te('itemedit.time'); ?></label>
                 <input type="time" id="item_time" name="item_time"
                     value="<?php echo womgo_h($formTime); ?>">
             </div>
         </div>
         <div class="field" id="accommodationEndField" style="<?php echo ($selType === 'accommodation') ? '' : 'display:none'; ?>">
-            <label for="item_end_date">End date</label>
-            <input type="date" id="item_end_date" name="item_end_date"
+            <label for="item_end_date"><?php echo womgo_te('itemedit.end_date'); ?></label>
+            <input type="date" id="item_end_date" name="item_end_date" lang="<?php echo womgo_h(womgo_date_input_lang()); ?>"
                 value="<?php echo womgo_h((string) $formEndDate); ?>">            
         </div>
         <div class="field item-edit-duration" id="durationField" style="<?php echo ($selType === 'accommodation') ? 'display:none' : ''; ?>">
-            <label>Duration <span class="muted" style="font-weight:400">(optional)</span></label>
+            <label><?php echo womgo_te('itemedit.duration'); ?> <span class="muted" style="font-weight:400"><?php echo womgo_te('itemedit.optional'); ?></span></label>
             <div class="field-grid field-grid--duration">
                 <div class="field">
-                    <label for="duration_hours" class="label-like">Hours</label>
+                    <label for="duration_hours" class="label-like"><?php echo womgo_te('itemedit.hours'); ?></label>
                     <input type="number" id="duration_hours" name="duration_hours" min="0" max="999" step="1"
                         inputmode="numeric" placeholder="0"
                         value="<?php echo womgo_h($formDurationHours); ?>">
                 </div>
                 <div class="field">
-                    <label for="duration_minutes" class="label-like">Minutes</label>
+                    <label for="duration_minutes" class="label-like"><?php echo womgo_te('itemedit.minutes'); ?></label>
                     <input type="number" id="duration_minutes" name="duration_minutes" min="0" max="59" step="1"
                         inputmode="numeric" placeholder="0"
                         value="<?php echo womgo_h($formDurationMinutes); ?>">
                 </div>
             </div>
-            <p class="hint" style="margin:0.4rem 0 0">How long this takes — leave blank if not relevant.</p>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.duration_hint'); ?></p>
         </div>
         <div class="field">
-            <label for="location">Location</label>
+            <label for="location"><?php echo womgo_te('itemedit.location'); ?></label>
             <input type="text" id="location" name="location" maxlength="200"
                 value="<?php echo womgo_h($formLocation); ?>"
-                placeholder="Address, neighborhood, or simply a name">
+                placeholder="<?php echo womgo_h(womgo_t('itemedit.location_ph')); ?>">
         </div>
         <div class="field">
-            <label for="website">Website</label>
+            <label for="website"><?php echo womgo_te('itemedit.website'); ?></label>
             <input type="url" id="website" name="website" maxlength="500" inputmode="url"
                 value="<?php echo womgo_h($formWebsite); ?>"
                 placeholder="https://example.com">
-            <p class="hint" style="margin:0.4rem 0 0">Optional — link to the place, booking page, or menu.</p>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.website_hint'); ?></p>
         </div>
         <div class="field">
-            <label for="notes">Your notes</label>
+            <label for="notes"><?php echo womgo_te('itemedit.notes'); ?></label>
             <textarea id="notes" name="notes" rows="4"
-                placeholder="Booking reference, links, reminders..."><?php echo womgo_h($formNotes); ?></textarea>
+                placeholder="<?php echo womgo_h(womgo_t('itemedit.notes_ph')); ?>"><?php echo womgo_h($formNotes); ?></textarea>
         </div>
         <div class="item-attachments-section">
-            <h2 class="section-title">Attachments</h2>
+            <h2 class="section-title"><?php echo womgo_te('itemedit.attachments'); ?></h2>
             <?php if (!womgo_is_ios_client()) { ?>
             <div class="field" style="margin-bottom:0.75rem">
                 <label class="check-row">
                     <input type="checkbox" name="in_google_wallet" value="1"<?php echo $formInGoogleWallet ? ' checked' : ''; ?>>
-                    <span>Ticket or voucher is in Google Wallet</span>
+                    <span><?php echo womgo_te('itemedit.in_wallet'); ?></span>
                 </label>
             </div>
             <?php } ?>
@@ -475,23 +475,35 @@ womgo_layout_start([
                         <?php if ($viewMeta['target_blank']) { ?>target="_blank" rel="noopener noreferrer" <?php } ?>><?php echo womgo_h($label); ?></a>
                     <button type="button" class="btn ghost attachment-rename"
                         data-rename-form="item-edit-rename-attachment-<?php echo (int) $a['id']; ?>"
-                        data-current-name="<?php echo womgo_h((string) $a['original_name']); ?>">Rename</button>
+                        data-current-name="<?php echo womgo_h((string) $a['original_name']); ?>"><?php echo womgo_te('common.rename'); ?></button>
                     <button type="submit" class="btn ghost attachment-remove"
                         form="item-edit-remove-attachment-<?php echo (int) $a['id']; ?>" formnovalidate
-                        onclick="return confirm('Remove this attachment?');">Remove</button>
+                        onclick="return confirm('<?php echo womgo_h(womgo_t('itemedit.confirm_remove_attachment')); ?>');"><?php echo womgo_te('common.remove'); ?></button>
                 </li>
                 <?php } ?>
             </ul>
             <?php } ?>
             <div class="field" style="margin-bottom:0">
-                <label for="attachments"><?php echo $isEditing ? 'Add attachments' : 'Upload files'; ?></label>
-                <input type="file" id="attachments" name="attachments[]" multiple>
-                <p class="hint" style="margin:0.4rem 0 0">You can attach any file type (PDFs, tickets, images, etc.).</p>
+                <label for="attachments"><?php echo womgo_te($isEditing ? 'itemedit.add_attachments' : 'itemedit.upload_files'); ?></label>
+                <input type="file" id="attachments" name="attachments[]" multiple class="trip-edit-file-input">
+                <div class="trip-edit-file-control">
+                    <label for="attachments" class="btn secondary trip-edit-file-btn">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/>
+                            <line x1="12" x2="12" y1="3" y2="15"/>
+                        </svg>
+                        <?php echo womgo_te('itemedit.choose_files'); ?>
+                    </label>
+                    <span class="trip-edit-file-name" id="itemEditFileName"><?php echo womgo_te('itemedit.no_files'); ?></span>
+                </div>
+                <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.attach_hint'); ?></p>
             </div>
         </div>
         <div class="btn-row item-edit-submit">
-            <button class="btn" type="submit"><?php echo $isEditing ? 'Save changes' : 'Add to itinerary'; ?></button>
-            <a class="btn secondary" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>">Cancel</a>
+            <button class="btn" type="submit"><?php echo womgo_te($isEditing ? 'tripedit.save_changes' : 'itemedit.add_to_itinerary'); ?></button>
+            <a class="btn secondary" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>"><?php echo womgo_te('common.cancel'); ?></a>
         </div>
     </form>
     <?php if ($isEditing && $existingAttachments !== []) {
@@ -524,6 +536,9 @@ womgo_layout_start([
     var durationMinutesInput = document.getElementById('duration_minutes');
     var dateLabel = document.getElementById('itemDateLabel');
     var isNewItem = <?php echo $isNewItem ? 'true' : 'false'; ?>;
+    var labelCheckin = <?php echo json_encode(womgo_t('itemedit.checkin')); ?>;
+    var labelDate = <?php echo json_encode(womgo_t('itemedit.date')); ?>;
+    var promptRenameFile = <?php echo json_encode(womgo_t('trip.rename_file')); ?>;
 
     function addDaysYmd(ymd, days) {
         var parts = String(ymd || '').split('-');
@@ -591,7 +606,7 @@ womgo_layout_start([
                 } catch (e) {}
             }
             if (dateLabel) {
-                dateLabel.textContent = isAccommodation ? 'Check-in' : 'Date';
+                dateLabel.textContent = isAccommodation ? labelCheckin : labelDate;
             }
         }
         typeSel.addEventListener('change', syncItemTypeFields);
@@ -605,6 +620,23 @@ womgo_layout_start([
         startDateInput.addEventListener('change', syncAccommodationEndFromStart);
     }
 
+    var attachInput = document.getElementById('attachments');
+    var attachNameEl = document.getElementById('itemEditFileName');
+    if (attachInput && attachNameEl) {
+        var attachDefaultText = attachNameEl.textContent;
+        var attachManyTpl = <?php echo json_encode(womgo_t('itemedit.files_count'), JSON_UNESCAPED_UNICODE); ?>;
+        attachInput.addEventListener('change', function () {
+            var n = attachInput.files ? attachInput.files.length : 0;
+            if (n === 0) {
+                attachNameEl.textContent = attachDefaultText;
+            } else if (n === 1) {
+                attachNameEl.textContent = attachInput.files[0].name;
+            } else {
+                attachNameEl.textContent = attachManyTpl.replace('{n}', String(n));
+            }
+        });
+    }
+
     document.querySelectorAll('.attachment-rename').forEach(function (btn) {
         btn.addEventListener('click', function () {
             var form = document.getElementById(btn.getAttribute('data-rename-form'));
@@ -612,7 +644,7 @@ womgo_layout_start([
             if (!form) {
                 return;
             }
-            var next = window.prompt('Rename file', current);
+            var next = window.prompt(promptRenameFile, current);
             if (next === null) {
                 return;
             }
@@ -631,12 +663,12 @@ womgo_layout_start([
 </script>
 <?php if ($isEditing) { ?>
 <div class="card" style="margin-top:1.25rem;border-color:#fecaca;background:#fff7f7">
-    <h2 style="font-size:1rem;margin:0 0 0.5rem;color:#991b1b">Remove from itinerary</h2>
-    <p class="hint" style="margin:0 0 0.75rem">Delete it from the trip's itinerary. This can't be undone.</p>
+    <h2 style="font-size:1rem;margin:0 0 0.5rem;color:#991b1b"><?php echo womgo_te('itemedit.danger_title'); ?></h2>
+    <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('itemedit.danger_hint'); ?></p>
     <form method="post" action="item-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>"
-        onsubmit="return confirm('Remove this item from the itinerary?');">
+        onsubmit="return confirm('<?php echo womgo_h(womgo_t('itemedit.confirm_delete')); ?>');">
         <input type="hidden" name="item_action" value="delete">
-        <button class="btn danger" type="submit">Delete from itinerary</button>
+        <button class="btn danger" type="submit"><?php echo womgo_te('itemedit.delete_btn'); ?></button>
     </form>
 </div>
 <?php } ?>

@@ -37,12 +37,12 @@ if (!$invalid && $participantOk && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $done = true;
         $alreadyOptedOut = true;
     } catch (PDOException $e) {
-        $error = 'Could not save your preference. Please try again later.';
+        $error = womgo_t('unsub.err_save');
     }
 }
 
 womgo_layout_start([
-    'title' => 'Unsubscribe — womgo',
+    'title' => womgo_t('unsub.title'),
     'bodyClass' => 'auth-page',
     'hideHeader' => true,
 ]);
@@ -50,14 +50,14 @@ womgo_layout_start([
 <div class="auth-shell">
     <div class="auth-card card card-lg">
         <?php if ($invalid || $trip === null || !$participantOk) { ?>
-        <h1 class="auth-title">Link not valid</h1>
-        <p class="auth-sub">This unsubscribe link is invalid or has expired.</p>
+        <h1 class="auth-title"><?php echo womgo_te('unsub.invalid_title'); ?></h1>
+        <p class="auth-sub"><?php echo womgo_te('unsub.invalid_body'); ?></p>
         <?php } elseif ($done || $alreadyOptedOut) { ?>
-        <h1 class="auth-title">Unsubscribed</h1>
-        <p class="auth-sub">You will no longer receive tomorrow’s plan emails for <strong><?php echo womgo_h((string) $trip['name']); ?></strong>.</p>
+        <h1 class="auth-title"><?php echo womgo_te('unsub.done_title'); ?></h1>
+        <p class="auth-sub"><?php echo womgo_t('unsub.done_body', ['name' => '<strong>' . womgo_h((string) $trip['name']) . '</strong>']); ?></p>
         <?php } else { ?>
-        <h1 class="auth-title">Tomorrow’s plan emails</h1>
-        <p class="auth-sub">Stop receiving daily reminders about what is planned tomorrow on <strong><?php echo womgo_h((string) $trip['name']); ?></strong>?</p>
+        <h1 class="auth-title"><?php echo womgo_te('unsub.confirm_title'); ?></h1>
+        <p class="auth-sub"><?php echo womgo_t('unsub.confirm_body', ['name' => '<strong>' . womgo_h((string) $trip['name']) . '</strong>']); ?></p>
         <?php if ($error !== '') { ?>
         <p class="form-error" role="alert"><?php echo womgo_h($error); ?></p>
         <?php } ?>
@@ -66,7 +66,7 @@ womgo_layout_start([
             <input type="hidden" name="trip" value="<?php echo womgo_h($tripId); ?>">
             <input type="hidden" name="token" value="<?php echo womgo_h($token); ?>">
             <div class="btn-row">
-                <button class="btn" type="submit">Unsubscribe</button>
+                <button class="btn" type="submit"><?php echo womgo_te('unsub.button'); ?></button>
             </div>
         </form>
         <?php } ?>

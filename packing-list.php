@@ -106,7 +106,7 @@ $renderPackingItem = function (array $it, string $sid, string $redirect) use ($c
                 <?php if ($canEdit) { ?>
                 <button type="button" class="packing-icon-btn packing-item__edit packing-item-rename"
                         data-item-id="<?php echo $iid; ?>" data-name="<?php echo womgo_h($it['name']); ?>"
-                        aria-label="Edit item" title="Edit item">
+                        aria-label="<?php echo womgo_te('packing.edit_item'); ?>" title="<?php echo womgo_te('packing.edit_item'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M12 20h9"/>
@@ -116,7 +116,7 @@ $renderPackingItem = function (array $it, string $sid, string $redirect) use ($c
                 <form method="post" action="<?php echo womgo_h($redirect); ?>" class="packing-inline-form">
                     <input type="hidden" name="action" value="delete_item">
                     <input type="hidden" name="item_id" value="<?php echo $iid; ?>">
-                    <button type="submit" class="packing-icon-btn packing-item__delete" aria-label="Delete item" title="Delete item">
+                    <button type="submit" class="packing-icon-btn packing-item__delete" aria-label="<?php echo womgo_te('packing.delete_item'); ?>" title="<?php echo womgo_te('packing.delete_item'); ?>">
                         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none"
                              stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M18 6 6 18"/>
@@ -124,7 +124,7 @@ $renderPackingItem = function (array $it, string $sid, string $redirect) use ($c
                         </svg>
                     </button>
                 </form>
-                <button type="button" class="packing-item__drag" aria-label="Drag to reorder" title="Drag to reorder">
+                <button type="button" class="packing-item__drag" aria-label="<?php echo womgo_te('trip.drag_reorder'); ?>" title="<?php echo womgo_te('trip.drag_reorder'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/>
@@ -138,13 +138,13 @@ $renderPackingItem = function (array $it, string $sid, string $redirect) use ($c
 };
 
 womgo_layout_start([
-    'title' => $list['name'] . ' — Packing list — womgo',
+    'title' => womgo_t('packing.title_detail', ['name' => $list['name']]),
     'brandWordmark' => true,
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first packing-detail-head">
     <?php if ($user !== null) { ?>
-    <a class="page-header-back" href="packing-lists.php" aria-label="Back">
+    <a class="page-header-back" href="packing-lists.php" aria-label="<?php echo womgo_te('common.back'); ?>">
         <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none"
              stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m15 18-6-6 6-6"/>
@@ -155,7 +155,7 @@ womgo_layout_start([
         <h1 class="page-title packing-title">
             <span id="packingListName"><?php echo womgo_h($list['name']); ?></span>
             <?php if ($canEdit) { ?>
-            <button type="button" class="packing-icon-btn" id="packingRenameBtn" aria-label="Rename list" title="Rename list">
+            <button type="button" class="packing-icon-btn" id="packingRenameBtn" aria-label="<?php echo womgo_te('packing.rename_list'); ?>" title="<?php echo womgo_te('packing.rename_list'); ?>">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 20h9"/>
@@ -165,20 +165,20 @@ womgo_layout_start([
             <?php } ?>
         </h1>
         <?php if (!$canEdit) { ?>
-        <p class="packing-readonly-note">Shared list — view only</p>
+        <p class="packing-readonly-note"><?php echo womgo_te('packing.readonly_note'); ?></p>
         <?php } ?>
     </div>
     <?php if ($canEdit) { ?>
     <div class="packing-detail-actions">
         <button type="button" class="btn secondary" id="packingShareBtn"
                 data-share-url="<?php echo womgo_h('packing-list.php?id=' . rawurlencode($list['id'])); ?>"
-                aria-label="Copy link" title="Copy link to this list">
+                aria-label="<?php echo womgo_te('packing.copy_link'); ?>" title="<?php echo womgo_te('packing.copy_link_title'); ?>">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
                 <path d="M8.59 13.51l6.83 3.98"/><path d="M15.41 6.51l-6.82 3.98"/>
             </svg>
-            <span id="packingShareLabel">Copy link</span>
+            <span id="packingShareLabel"><?php echo womgo_te('packing.copy_link'); ?></span>
         </button>
     </div>
     <?php } elseif ($user !== null) { ?>
@@ -191,7 +191,7 @@ womgo_layout_start([
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
                 </svg>
-                <span>Copy to my lists</span>
+                <span><?php echo womgo_te('packing.copy_to_my_lists'); ?></span>
             </button>
         </form>
     </div>
@@ -212,7 +212,7 @@ womgo_layout_start([
     <section class="packing-section<?php echo $s['is_checked'] ? ' is-checked' : ''; ?>" data-section-id="<?php echo $sid; ?>">
         <div class="packing-section__head">
             <button type="button" class="packing-section__toggle" data-section-id="<?php echo $sid; ?>"
-                    aria-expanded="true" aria-label="Collapse section" title="Collapse section">
+                    aria-expanded="true" aria-label="<?php echo womgo_te('packing.collapse_section'); ?>" title="<?php echo womgo_te('packing.collapse_section'); ?>">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="m6 9 6 6 6-6"/>
@@ -229,14 +229,14 @@ womgo_layout_start([
             <div class="packing-section__actions">
                 <button type="button" class="packing-icon-btn packing-section-rename"
                         data-section-id="<?php echo $sid; ?>" data-name="<?php echo womgo_h($s['name']); ?>"
-                        aria-label="Edit section" title="Edit section">
+                        aria-label="<?php echo womgo_te('packing.edit_section'); ?>" title="<?php echo womgo_te('packing.edit_section'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M12 20h9"/>
                         <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
                     </svg>
                 </button>
-                <button type="button" class="packing-icon-btn packing-section__drag" aria-label="Drag to reorder section" title="Drag to reorder section">
+                <button type="button" class="packing-icon-btn packing-section__drag" aria-label="<?php echo womgo_te('packing.drag_section'); ?>" title="<?php echo womgo_te('packing.drag_section'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/>
@@ -261,8 +261,8 @@ womgo_layout_start([
         <form method="post" action="<?php echo womgo_h($redirect); ?>" class="packing-add-item">
             <input type="hidden" name="action" value="add_item">
             <input type="hidden" name="section_id" value="<?php echo $sid; ?>">
-            <input type="text" name="name" maxlength="200" placeholder="Add an item…" autocomplete="off" required>
-            <button type="submit" class="btn secondary">Add</button>
+            <input type="text" name="name" maxlength="200" placeholder="<?php echo womgo_te('packing.add_item_ph'); ?>" autocomplete="off" required>
+            <button type="submit" class="btn secondary"><?php echo womgo_te('packing.add'); ?></button>
         </form>
         <?php } ?>
     </section>
@@ -270,27 +270,27 @@ womgo_layout_start([
 
     <?php if ($sections === []) { ?>
     <p class="hint" style="margin:0 0 1rem"><?php echo $canEdit
-        ? 'No sections yet. Add your first one below — for example “Clothes” or “Documents”.'
-        : 'This list is empty.'; ?></p>
+        ? womgo_te('packing.empty_sections')
+        : womgo_te('packing.empty_list'); ?></p>
     <?php } ?>
 
     <?php if ($canEdit) { ?>
     <form method="post" action="<?php echo womgo_h($redirect); ?>" class="packing-add-section">
         <input type="hidden" name="action" value="add_section">
-        <input type="text" name="name" maxlength="160" placeholder="Add a section…" autocomplete="off" required>
-        <button type="submit" class="btn">Add section</button>
+        <input type="text" name="name" maxlength="160" placeholder="<?php echo womgo_te('packing.add_section_ph'); ?>" autocomplete="off" required>
+        <button type="submit" class="btn"><?php echo womgo_te('packing.add_section'); ?></button>
     </form>
     <?php } ?>
 
     <section class="packing-section packing-checked-section" id="packingCheckedSection"<?php echo $checkedTotal === 0 ? ' hidden' : ''; ?>>
         <div class="packing-section__head">
-            <h2 class="packing-section__name">Checked off</h2>
+            <h2 class="packing-section__name"><?php echo womgo_te('packing.checked_off'); ?></h2>
             <span class="packing-section__count" id="packingCheckedCount"><?php echo $checkedTotal; ?></span>
             <?php if ($canEdit) { ?>
             <form method="post" action="<?php echo womgo_h($redirect); ?>" class="packing-checked-reset"
-                  onsubmit="return confirm('Uncheck all items in this list?');">
+                  onsubmit="return confirm(<?php echo womgo_h(json_encode(womgo_t('packing.confirm_reset'), JSON_UNESCAPED_UNICODE)); ?>);">
                 <input type="hidden" name="action" value="reset">
-                <button type="submit" class="packing-reset-link" id="packingResetBtn">Reset all</button>
+                <button type="submit" class="packing-reset-link" id="packingResetBtn"><?php echo womgo_te('packing.reset_all'); ?></button>
             </form>
             <?php } ?>
         </div>
@@ -339,8 +339,8 @@ womgo_layout_start([
         section.classList.toggle('is-collapsed', isCollapsed);
         if (toggle) {
             toggle.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
-            toggle.setAttribute('aria-label', isCollapsed ? 'Expand section' : 'Collapse section');
-            toggle.setAttribute('title', isCollapsed ? 'Expand section' : 'Collapse section');
+            toggle.setAttribute('aria-label', isCollapsed ? <?php echo json_encode(womgo_t('packing.expand_section'), JSON_UNESCAPED_UNICODE); ?> : <?php echo json_encode(womgo_t('packing.collapse_section'), JSON_UNESCAPED_UNICODE); ?>);
+            toggle.setAttribute('title', isCollapsed ? <?php echo json_encode(womgo_t('packing.expand_section'), JSON_UNESCAPED_UNICODE); ?> : <?php echo json_encode(womgo_t('packing.collapse_section'), JSON_UNESCAPED_UNICODE); ?>);
         }
         if (!persist) { return; }
         var i = collapsed.indexOf(sid);
@@ -366,27 +366,27 @@ womgo_layout_start([
 <dialog class="trip-notif-dialog" id="packingRenameDialog" aria-labelledby="packingRenameTitle">
     <div class="trip-notif-dialog__inner">
         <div class="trip-notif-dialog__head">
-            <h2 id="packingRenameTitle" class="trip-notif-dialog__title">Rename</h2>
-            <button type="button" class="trip-notif-dialog__close" id="packingRenameClose" aria-label="Close">&times;</button>
+            <h2 id="packingRenameTitle" class="trip-notif-dialog__title"><?php echo womgo_te('packing.rename'); ?></h2>
+            <button type="button" class="trip-notif-dialog__close" id="packingRenameClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
         </div>
         <form method="post" action="<?php echo womgo_h($redirect); ?>" id="packingRenameForm">
             <input type="hidden" name="action" id="packingRenameAction" value="rename_list">
             <input type="hidden" name="section_id" id="packingRenameSectionId" value="">
             <input type="hidden" name="item_id" id="packingRenameItemId" value="">
             <div class="field" style="margin-bottom:0.75rem">
-                <label for="packingRenameInput">Name</label>
+                <label for="packingRenameInput"><?php echo womgo_te('packing.name'); ?></label>
                 <input type="text" id="packingRenameInput" name="name" required maxlength="200" autocomplete="off">
             </div>
             <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
-                <button type="button" class="btn secondary" id="packingRenameCancel">Cancel</button>
-                <button type="submit" class="btn">Save</button>
+                <button type="button" class="btn secondary" id="packingRenameCancel"><?php echo womgo_te('common.cancel'); ?></button>
+                <button type="submit" class="btn"><?php echo womgo_te('common.save'); ?></button>
             </div>
         </form>
         <form method="post" action="<?php echo womgo_h($redirect); ?>" id="packingDeleteSectionForm" hidden
               style="margin-top:1rem;border-top:1px solid var(--border, rgba(0,0,0,0.1));padding-top:1rem">
             <input type="hidden" name="action" value="delete_section">
             <input type="hidden" name="section_id" id="packingDeleteSectionId" value="">
-            <button type="submit" class="btn danger block">Delete section</button>
+            <button type="submit" class="btn danger block"><?php echo womgo_te('packing.delete_section'); ?></button>
         </form>
     </div>
 </dialog>
@@ -693,21 +693,21 @@ womgo_layout_start([
         if (kind === 'section') {
             actionEl.value = 'rename_section';
             sectionIdEl.value = opts.id;
-            titleEl.textContent = 'Edit section';
+            titleEl.textContent = <?php echo json_encode(womgo_t('packing.edit_section'), JSON_UNESCAPED_UNICODE); ?>;
             if (deleteForm && deleteSectionId) {
                 deleteSectionId.value = opts.id;
                 deleteForm.hidden = false;
                 deleteForm.onsubmit = function () {
-                    return confirm('Delete section “' + (opts.name || '') + '” and its items?');
+                    return confirm(<?php echo json_encode(womgo_t('packing.confirm_delete_section'), JSON_UNESCAPED_UNICODE); ?>.replace('{name}', opts.name || ''));
                 };
             }
         } else if (kind === 'item') {
             actionEl.value = 'rename_item';
             itemIdEl.value = opts.id;
-            titleEl.textContent = 'Edit item';
+            titleEl.textContent = <?php echo json_encode(womgo_t('packing.edit_item'), JSON_UNESCAPED_UNICODE); ?>;
         } else {
             actionEl.value = 'rename_list';
-            titleEl.textContent = 'Rename list';
+            titleEl.textContent = <?php echo json_encode(womgo_t('packing.rename_list'), JSON_UNESCAPED_UNICODE); ?>;
         }
         input.value = opts.name || '';
         if (typeof dlg.showModal === 'function') { dlg.showModal(); } else { dlg.setAttribute('open', ''); }
@@ -751,15 +751,15 @@ womgo_layout_start([
             var done = function () {
                 if (!shareLabel) { return; }
                 var prev = shareLabel.textContent;
-                shareLabel.textContent = 'Copied';
+                shareLabel.textContent = <?php echo json_encode(womgo_t('packing.copied'), JSON_UNESCAPED_UNICODE); ?>;
                 setTimeout(function () { shareLabel.textContent = prev; }, 1500);
             };
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(url).then(done, function () {
-                    window.prompt('Copy this link', url);
+                    window.prompt(<?php echo json_encode(womgo_t('packing.copy_this_link'), JSON_UNESCAPED_UNICODE); ?>, url);
                 });
             } else {
-                window.prompt('Copy this link', url);
+                window.prompt(<?php echo json_encode(womgo_t('packing.copy_this_link'), JSON_UNESCAPED_UNICODE); ?>, url);
             }
         });
     }

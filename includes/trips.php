@@ -793,11 +793,11 @@ function womgo_normalize_trip_custom_link_pair(string $label, string $url, strin
         return ['label' => null, 'url' => null, 'error' => null];
     }
     if ($label === '' || $url === '') {
-        return ['label' => null, 'url' => null, 'error' => $whichLabel . ' needs both a name and a URL, or leave both empty.'];
+        return ['label' => null, 'url' => null, 'error' => womgo_t('tripedit.link_err_both', ['which' => $whichLabel])];
     }
     $urlNorm = womgo_normalize_external_url($url);
     if ($urlNorm === null) {
-        return ['label' => null, 'url' => null, 'error' => $whichLabel . ' must be a valid http or https URL.'];
+        return ['label' => null, 'url' => null, 'error' => womgo_t('tripedit.link_err_url', ['which' => $whichLabel])];
     }
 
     return ['label' => mb_substr($label, 0, 80), 'url' => $urlNorm, 'error' => null];

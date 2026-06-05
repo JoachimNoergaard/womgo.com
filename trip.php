@@ -13,7 +13,7 @@ $user = womgo_current_user_row($pdo);
 $tripId = womgo_parse_uuid_param($_GET['id'] ?? '');
 if ($tripId === null) {
     http_response_code(404);
-    echo 'Trip not found.';
+    echo womgo_te('trip.not_found');
     exit;
 }
 $trip = womgo_require_trip_view($pdo, $tripId);
@@ -111,7 +111,7 @@ womgo_layout_start([
     <?php if (is_string($trip['image_path'] ?? null) && (string) $trip['image_path'] !== '') { ?>
         <div style="margin:-0.3rem 0 1rem">
             <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . rawurlencode($trip['id'])); ?>"
-                 alt="Trip image"
+                 alt="<?php echo womgo_te('trip.image_alt'); ?>"
                  style="width:100%;max-height:320px;object-fit:cover;border-radius:0.85rem;border:1px solid rgba(255,255,255,0.25);box-shadow:var(--shadow-md)">
         </div>
     <?php } ?>
@@ -120,14 +120,14 @@ womgo_layout_start([
         <div class="trip-hero-head-actions">
             <?php if ($tripHasWarnings) { ?>
             <button type="button" class="trip-accommodation-warn-btn" id="tripWarningsBtn"
-                aria-label="Trip issues — show details"
+                aria-label="<?php echo womgo_te('trip.issues_show'); ?>"
                 aria-haspopup="dialog" aria-controls="tripWarningsDialog">
                 <span aria-hidden="true">⚠</span>
             </button>
             <?php } ?>
             <?php if ($hasMapPoints || $canEdit) { ?>
             <button type="button" class="trip-hero-edit-btn trip-hero-map-btn" id="tripMapBtn"
-                aria-label="<?php echo $canEdit ? 'Show or edit map' : 'Show map'; ?>" aria-haspopup="dialog" aria-controls="tripMapDialog">
+                aria-label="<?php echo $canEdit ? womgo_te('trip.map_show_edit') : womgo_te('trip.map_show'); ?>" aria-haspopup="dialog" aria-controls="tripMapDialog">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z"/>
@@ -137,7 +137,7 @@ womgo_layout_start([
             </button>
             <?php } ?>
             <?php if ($canEdit) { ?>
-            <a class="trip-hero-edit-btn" href="trip-edit.php?id=<?php echo $idQ; ?>" aria-label="Edit trip">
+            <a class="trip-hero-edit-btn" href="trip-edit.php?id=<?php echo $idQ; ?>" aria-label="<?php echo womgo_te('trip.edit_trip'); ?>">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M12 20h9"/>
@@ -169,7 +169,7 @@ womgo_layout_start([
         </div>
         <?php } ?>
         <?php if ($canEdit) { ?>
-        <a class="btn trip-hero-add" href="item-edit.php?trip=<?php echo $idQ; ?>">+ Add</a>
+        <a class="btn trip-hero-add" href="item-edit.php?trip=<?php echo $idQ; ?>"><?php echo womgo_te('common.add'); ?></a>
         <?php } ?>
     </div>
     <?php } ?>
@@ -180,10 +180,10 @@ womgo_layout_start([
         data-trip-id="<?php echo womgo_h($trip['id']); ?>"
         data-ignore-url="trip-warning-ignore.php">
     <div class="trip-accommodation-dialog__inner">
-        <h2 id="tripWarningsDialogTitle" class="trip-accommodation-dialog__title">Trip issues</h2>
+        <h2 id="tripWarningsDialogTitle" class="trip-accommodation-dialog__title"><?php echo womgo_te('trip.issues_title'); ?></h2>
         <?php if ($missingAccommodationNights !== []) { ?>
         <div class="trip-warnings-section" id="tripWarningsMissingAccommodation" data-warning-section="missing_accommodation">
-            <h3 class="trip-warnings-section-title">Missing accommodation</h3>
+            <h3 class="trip-warnings-section-title"><?php echo womgo_te('trip.missing_accommodation'); ?></h3>
             <ul class="trip-accommodation-dialog__dates">
                 <?php foreach ($missingAccommodationNights as $nightYmd) {
                     $warningKey = womgo_trip_warning_key_missing_accommodation($nightYmd);
@@ -192,7 +192,7 @@ womgo_layout_start([
                     <span class="trip-warning-item__main">
                         <?php if ($canEdit) { ?>
                         <a href="item-edit.php?trip=<?php echo $idQ; ?>&amp;date=<?php echo rawurlencode($nightYmd); ?>"><?php echo womgo_h(womgo_fmt_date($nightYmd)); ?></a>
-                        · <a href="#" class="trip-warning-ignore-link" data-warning-key="<?php echo womgo_h($warningKey); ?>">Ignore</a>
+                        · <a href="#" class="trip-warning-ignore-link" data-warning-key="<?php echo womgo_h($warningKey); ?>"><?php echo womgo_te('trip.ignore'); ?></a>
                         <?php } else { ?>
                         <?php echo womgo_h(womgo_fmt_date($nightYmd)); ?>
                         <?php } ?>
@@ -204,7 +204,7 @@ womgo_layout_start([
         <?php } ?>
         <?php if ($scheduleOverlaps !== []) { ?>
         <div class="trip-warnings-section" id="tripWarningsScheduleOverlaps" data-warning-section="schedule_overlaps">
-            <h3 class="trip-warnings-section-title<?php echo $missingAccommodationNights !== [] ? ' trip-warnings-section-title--spaced' : ''; ?>">Schedule overlaps</h3>
+            <h3 class="trip-warnings-section-title<?php echo $missingAccommodationNights !== [] ? ' trip-warnings-section-title--spaced' : ''; ?>"><?php echo womgo_te('trip.schedule_overlaps'); ?></h3>
             <ul class="trip-accommodation-dialog__dates trip-warnings-overlaps">
                 <?php foreach ($scheduleOverlaps as $overlap) {
                     $warningKey = womgo_trip_warning_key_schedule_overlap($overlap['first_id'], $overlap['second_id']);
@@ -213,7 +213,7 @@ womgo_layout_start([
                     <span class="trip-warning-item__main">
                         <?php echo womgo_trip_schedule_overlap_description_html($overlap, $canEdit); ?>
                         <?php if ($canEdit) { ?>
-                        · <a href="#" class="trip-warning-ignore-link" data-warning-key="<?php echo womgo_h($warningKey); ?>">Ignore</a>
+                        · <a href="#" class="trip-warning-ignore-link" data-warning-key="<?php echo womgo_h($warningKey); ?>"><?php echo womgo_te('trip.ignore'); ?></a>
                         <?php } ?>
                     </span>
                 </li>
@@ -222,7 +222,7 @@ womgo_layout_start([
         </div>
         <?php } ?>
         <div class="trip-accommodation-dialog__actions">
-            <button type="button" class="btn secondary" id="tripWarningsDialogClose">Close</button>
+            <button type="button" class="btn secondary" id="tripWarningsDialogClose"><?php echo womgo_te('common.close'); ?></button>
         </div>
     </div>
 </dialog>
@@ -230,8 +230,8 @@ womgo_layout_start([
 
 <?php if ($items === []) { ?>
 <div class="trips-empty">
-    <h2>Nothing planned yet</h2>
-    <p>Add the first thing you'd like to do — a flight, a restaurant, a museum, anything.</p>
+    <h2><?php echo womgo_te('trip.empty_title'); ?></h2>
+    <p><?php echo womgo_te('trip.empty_body'); ?></p>
 </div>
 <?php } else {
     $groups = [];
@@ -264,11 +264,11 @@ womgo_layout_start([
         $type = (string) ($it['item_type'] ?? 'activity');
         $mode = $it['transport_mode'] ?? null;
         $typeLabel = match ($type) {
-            'transport' => 'Transport',
-            'accommodation' => 'Accommodation',
-            'restaurant' => 'Eat and drink',
-            'other' => 'Other',
-            default => 'Activity',
+            'transport' => womgo_t('type.transport'),
+            'accommodation' => womgo_t('type.accommodation'),
+            'restaurant' => womgo_t('type.restaurant'),
+            'other' => womgo_t('type.other'),
+            default => womgo_t('type.activity'),
         };
         $typeBadge = match ($type) {
             'transport' => 'transport',
@@ -333,7 +333,7 @@ womgo_layout_start([
                 <details class="itinerary-item<?php echo $hasBodyContent ? '' : ' itinerary-item--no-expand'; ?>">
                     <summary class="itinerary-item-summary">
                         <?php if ($canEdit) { ?>
-                        <span class="itinerary-drag-handle" title="Drag to reorder" aria-hidden="true">⠿</span>
+                        <span class="itinerary-drag-handle" title="<?php echo womgo_te('trip.drag_reorder'); ?>" aria-hidden="true">⠿</span>
                         <?php } ?>
                         <span class="itinerary-item-time<?php echo $timeLabel === '' ? ' empty' : ''; ?>"
                             <?php if ($timeLabel === '') { ?>aria-hidden="true"<?php } ?>>
@@ -349,7 +349,7 @@ womgo_layout_start([
                         </span>
                         <?php if ($isMapLinked) { ?>
                         <button type="button" class="itinerary-item-map-btn" data-item-id="<?php echo womgo_h($it['id']); ?>"
-                                aria-label="Show on map" title="Show on map" onclick="event.stopPropagation();">
+                                aria-label="<?php echo womgo_te('trip.show_on_map'); ?>" title="<?php echo womgo_te('trip.show_on_map'); ?>" onclick="event.stopPropagation();">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                 <path d="M9 18l-6 3V6l6-3 6 3 6-3v15l-6 3-6-3z"/>
@@ -361,7 +361,7 @@ womgo_layout_start([
                         <?php echo $badgeMarkup; ?>
                         <?php if ($canEdit) { ?>
                         <a class="itinerary-item-edit" href="item-edit.php?id=<?php echo $itIdQ; ?>"
-                           aria-label="Edit item" title="Edit"
+                           aria-label="<?php echo womgo_te('trip.edit_item'); ?>" title="<?php echo womgo_te('common.edit'); ?>"
                            onclick="event.stopPropagation();">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                                  stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -377,7 +377,7 @@ womgo_layout_start([
                             $locText = (string) $it['location'];
                             $directUrl = womgo_location_direct_url($locText);
                             $locUrl = $directUrl ?? womgo_google_maps_url($locText);
-                            $locTitle = $directUrl !== null ? 'Open link' : 'Open in Google Maps';
+                            $locTitle = $directUrl !== null ? womgo_t('trip.open_link') : womgo_t('trip.open_in_maps');
                             ?>
                             <p class="itinerary-item-location">
                                 <span class="itinerary-item-location-pin" aria-hidden="true"><?php echo womgo_icon_svg('map-pin', 17); ?></span>
@@ -396,7 +396,7 @@ womgo_layout_start([
                                 <span class="itinerary-item-website-icon" aria-hidden="true"><?php echo womgo_icon_svg('globe', 17); ?></span>
                                 <span class="itinerary-item-website-text">
                                     <a href="<?php echo womgo_h($website); ?>" target="_blank" rel="noopener noreferrer"
-                                       title="Open website"><?php echo womgo_h($websiteLabel); ?></a>
+                                       title="<?php echo womgo_te('trip.open_website'); ?>"><?php echo womgo_h($websiteLabel); ?></a>
                                 </span>
                             </p>
                         <?php } ?>
@@ -404,7 +404,7 @@ womgo_layout_start([
                             <p class="itinerary-item-notes"><?php echo womgo_format_text_with_links((string) $it['notes']); ?></p>
                         <?php } ?>
                         <?php if ($showGoogleWallet || $atts !== []) { ?>
-                            <p class="hint">Attachments:</p>
+                            <p class="hint"><?php echo womgo_te('trip.attachments'); ?></p>
                             <ul class="itinerary-item-attachments">
                                 <?php if ($showGoogleWallet) {
                                     $walletUrl = womgo_google_wallet_app_url();
@@ -413,7 +413,7 @@ womgo_layout_start([
                                     <a class="itinerary-attachment-link itinerary-google-wallet-link"
                                        href="<?php echo womgo_h($walletUrl); ?>"
                                        target="_blank" rel="noopener noreferrer"
-                                       aria-label="Open in Google Wallet"
+                                       aria-label="<?php echo womgo_te('trip.open_in_wallet'); ?>"
                                        data-tooltip="Google Wallet">
                                         <span class="itinerary-attachment-icon" aria-hidden="true"><?php echo womgo_icon_svg('google-wallet', 20); ?></span>
                                         <span class="itinerary-attachment-name">Google Wallet</span>
@@ -432,7 +432,7 @@ womgo_layout_start([
                                            href="<?php echo womgo_h($attHref); ?>"
                                            data-attachment-view="<?php echo womgo_h($viewMeta['kind']); ?>"
                                            <?php if ($viewMeta['target_blank']) { ?>target="_blank" rel="noopener noreferrer" <?php } ?>
-                                           aria-label="<?php echo womgo_h('Open attachment: ' . $attName); ?>"
+                                           aria-label="<?php echo womgo_te('trip.open_attachment', ['name' => $attName]); ?>"
                                            data-tooltip="<?php echo womgo_h($attName); ?>">
                                             <span class="itinerary-attachment-icon" aria-hidden="true">
                                                 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"
@@ -451,7 +451,7 @@ womgo_layout_start([
                         <div class="itinerary-item-rating-block">
                             <?php if ($canRate) { ?>
                             <span class="itinerary-item-rate" role="group"
-                                aria-label="Rate this — <?php echo womgo_h($it['title']); ?>"
+                                aria-label="<?php echo womgo_te('trip.rate_this_item', ['title' => $it['title']]); ?>"
                                 data-item-id="<?php echo womgo_h($it['id']); ?>"
                                 data-item-title="<?php echo womgo_h($it['title']); ?>"
                                 data-rating="<?php echo $itemRating !== null ? (int) $itemRating : ''; ?>"
@@ -464,7 +464,7 @@ womgo_layout_start([
                                     class="itinerary-item-rate__star<?php echo $on ? ' is-on' : ''; ?>"
                                     data-rating="<?php echo $s; ?>"
                                     aria-pressed="<?php echo $on ? 'true' : 'false'; ?>"
-                                    aria-label="Rate <?php echo $s; ?> star<?php echo $s === 1 ? '' : 's'; ?>">
+                                    aria-label="<?php echo $s === 1 ? womgo_te('trip.rate_one_star') : womgo_te('trip.rate_n_stars', ['n' => $s]); ?>">
                                     <span aria-hidden="true">★</span>
                                 </button>
                                 <?php } ?>
@@ -491,19 +491,19 @@ womgo_layout_start([
      data-today="<?php echo womgo_h($todayYmd); ?>"
      data-collapse-past="<?php echo $collapsePastDays && $pastDayCount > 0 ? '1' : '0'; ?>"
      data-past-day-count="<?php echo (int) $pastDayCount; ?>">
-    <div class="itinerary-type-filters" role="group" aria-label="Filter by item type">
+    <div class="itinerary-type-filters" role="group" aria-label="<?php echo womgo_te('trip.filter_by_type'); ?>">
         <button type="button" class="itinerary-type-filter badge badge-transport is-on"
-                data-type="transport" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('transport', 'Transport'); ?></button>
+                data-type="transport" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('transport', womgo_t('type.transport')); ?></button>
         <button type="button" class="itinerary-type-filter badge badge-accommodation is-on"
-                data-type="accommodation" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('accommodation', 'Accommodation'); ?></button>
+                data-type="accommodation" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('accommodation', womgo_t('type.accommodation')); ?></button>
         <button type="button" class="itinerary-type-filter badge badge-restaurant is-on"
-                data-type="restaurant" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('restaurant', 'Eat and drink'); ?></button>
+                data-type="restaurant" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('restaurant', womgo_t('type.restaurant')); ?></button>
         <button type="button" class="itinerary-type-filter badge badge-activity is-on"
-                data-type="activity" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('activity', 'Activity'); ?></button>
+                data-type="activity" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('activity', womgo_t('type.activity')); ?></button>
         <button type="button" class="itinerary-type-filter badge badge-other is-on"
-                data-type="other" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('other', 'Other'); ?></button>
+                data-type="other" aria-pressed="true"><?php echo womgo_item_type_filter_button_content('other', womgo_t('type.other')); ?></button>
     </div>
-    <p class="itinerary-filter-empty hint" hidden>No items match the selected types.</p>
+    <p class="itinerary-filter-empty hint" hidden><?php echo womgo_te('trip.filter_empty'); ?></p>
     <?php if ($canEdit) { ?>
     <p class="itinerary-reorder-status" hidden></p>
     <?php } ?>
@@ -519,7 +519,7 @@ womgo_layout_start([
             ?>
     <p class="itinerary-past-toggle-row">
         <button type="button" class="itinerary-past-toggle" id="itineraryPastToggle" aria-expanded="false">
-            Show <?php echo $pastDayCount === 1 ? '1 past day' : $pastDayCount . ' past days'; ?>
+            <?php echo $pastDayCount === 1 ? womgo_te('trip.show_past_one') : womgo_te('trip.show_past_many', ['n' => $pastDayCount]); ?>
         </button>
     </p>
             <?php
@@ -535,16 +535,16 @@ womgo_layout_start([
     <div class="<?php echo womgo_h($dayClasses); ?>" data-date="<?php echo womgo_h($dateKey); ?>">
         <div class="itinerary-day-head">
             <?php if ($dateKey === '') { ?>
-                <h3>Unscheduled</h3>
+                <h3><?php echo womgo_te('trip.unscheduled'); ?></h3>
                 <?php if ($canEdit) { ?>
-                <a class="btn ghost itinerary-day-add" href="item-edit.php?trip=<?php echo $idQ; ?>">+ Add</a>
+                <a class="btn ghost itinerary-day-add" href="item-edit.php?trip=<?php echo $idQ; ?>"><?php echo womgo_te('common.add'); ?></a>
                 <?php } ?>
             <?php } else {
                 $label = womgo_fmt_date($dateKey, $dateKey);
                 ?>
                 <h3><?php echo womgo_h($label); ?></h3>
                 <?php if ($canEdit) { ?>
-                <a class="btn ghost itinerary-day-add" href="item-edit.php?trip=<?php echo $idQ; ?>&date=<?php echo rawurlencode($dateKey); ?>">+ Add</a>
+                <a class="btn ghost itinerary-day-add" href="item-edit.php?trip=<?php echo $idQ; ?>&date=<?php echo rawurlencode($dateKey); ?>"><?php echo womgo_te('common.add'); ?></a>
                 <?php } ?>
             <?php } ?>
         </div>
@@ -568,23 +568,23 @@ if ($canEdit) { ?>
             <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
             <path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>
         </svg>
-        <span>Let AI help you plan the trip</span>
+        <span><?php echo womgo_te('trip.plan_with_ai'); ?></span>
     </a>
 </p>
 <?php }
 if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
 <section class="trip-general-notes card" id="tripGeneralNotes" aria-labelledby="tripGeneralNotesHeading">
     <div class="trip-general-notes-head">
-        <h2 class="section-title" id="tripGeneralNotesHeading">Notes &amp; tips</h2>
+        <h2 class="section-title" id="tripGeneralNotesHeading"><?php echo womgo_te('trip.notes_tips'); ?></h2>
         <?php if ($canEdit) { ?>
-        <button type="button" class="btn ghost trip-general-notes-edit" id="tripNotesEditBtn">Edit</button>
+        <button type="button" class="btn ghost trip-general-notes-edit" id="tripNotesEditBtn"><?php echo womgo_te('common.edit'); ?></button>
         <?php } ?>
     </div>
     <div class="trip-general-notes-view" id="tripNotesView">
         <?php if ($generalNotes !== '') { ?>
         <div class="trip-general-notes-body"><?php echo nl2br(womgo_h($generalNotes)); ?></div>
         <?php } elseif ($canEdit && $tripNoteAttachments === []) { ?>
-        <p class="hint trip-general-notes-empty">Add practical tips and reminders for everyone on this trip.</p>
+        <p class="hint trip-general-notes-empty"><?php echo womgo_te('trip.notes_empty'); ?></p>
         <?php } ?>
         <?php if ($tripNoteAttachments !== []) { ?>
         <ul class="trip-general-notes-files attachment-existing-list">
@@ -613,9 +613,9 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
           action="trip.php?id=<?php echo $idQ; ?>" enctype="multipart/form-data" hidden>
         <input type="hidden" name="notes_action" value="save_notes">
         <div class="field">
-            <label for="general_notes" class="visually-hidden">Notes &amp; tips</label>
+            <label for="general_notes" class="visually-hidden"><?php echo womgo_te('trip.notes_tips'); ?></label>
             <textarea id="general_notes" name="general_notes" rows="5"
-                placeholder="Packing lists, local tips, emergency contacts, things to remember…"><?php echo womgo_h($generalNotes); ?></textarea>
+                placeholder="<?php echo womgo_te('trip.notes_placeholder'); ?>"><?php echo womgo_h($generalNotes); ?></textarea>
         </div>
         <div class="trip-edit-note-attachments">
             <?php if ($tripNoteAttachments !== []) { ?>
@@ -632,10 +632,10 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
                         <?php if ($viewMeta['target_blank']) { ?>target="_blank" rel="noopener noreferrer" <?php } ?>><?php echo womgo_h($label); ?></a>
                     <button type="button" class="btn ghost attachment-rename"
                         data-rename-form="trip-notes-rename-attachment-<?php echo (int) $a['id']; ?>"
-                        data-current-name="<?php echo womgo_h((string) $a['original_name']); ?>">Rename</button>
+                        data-current-name="<?php echo womgo_h((string) $a['original_name']); ?>"><?php echo womgo_te('common.rename'); ?></button>
                     <button type="submit" class="btn ghost attachment-remove"
                         form="trip-notes-remove-attachment-<?php echo (int) $a['id']; ?>" formnovalidate
-                        onclick="return confirm('Remove this file?');">Remove</button>
+                        onclick="return confirm(<?php echo womgo_h(json_encode(womgo_t('trip.remove_file_confirm'), JSON_UNESCAPED_UNICODE)); ?>);"><?php echo womgo_te('common.remove'); ?></button>
                 </li>
                 <?php } ?>
             </ul>
@@ -646,27 +646,39 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
                      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
                 </svg>
-                <span>Attach files</span>
+                <span><?php echo womgo_te('trip.attach_files'); ?></span>
                 <span class="trip-attach-count" id="tripAttachCount" hidden></span>
             </button>
 
             <dialog class="trip-notif-dialog" id="tripAttachDialog" aria-labelledby="tripAttachTitle">
                 <div class="trip-notif-dialog__inner">
                     <div class="trip-notif-dialog__head">
-                        <h2 id="tripAttachTitle" class="trip-notif-dialog__title">Attach files</h2>
-                        <button type="button" class="trip-notif-dialog__close" id="tripAttachClose" aria-label="Close">&times;</button>
+                        <h2 id="tripAttachTitle" class="trip-notif-dialog__title"><?php echo womgo_te('trip.attach_files'); ?></h2>
+                        <button type="button" class="trip-notif-dialog__close" id="tripAttachClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
                     </div>
-                    <input type="file" id="note_attachments" name="note_attachments[]" multiple>
-                    <p class="hint" style="margin:0.6rem 0 0">Add any file type (PDFs, maps, tickets, images, etc.) to share with everyone on the trip.</p>
+                    <input type="file" id="note_attachments" name="note_attachments[]" multiple class="trip-edit-file-input">
+                    <div class="trip-edit-file-control">
+                        <label for="note_attachments" class="btn secondary trip-edit-file-btn">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                <polyline points="17 8 12 3 7 8"/>
+                                <line x1="12" x2="12" y1="3" y2="15"/>
+                            </svg>
+                            <?php echo womgo_te('trip.choose_files'); ?>
+                        </label>
+                        <span class="trip-edit-file-name" id="tripAttachFileName"><?php echo womgo_te('trip.no_files'); ?></span>
+                    </div>
+                    <p class="hint" style="margin:0.6rem 0 0"><?php echo womgo_te('trip.attach_hint'); ?></p>
                     <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
-                        <button type="button" class="btn" id="tripAttachDone">Done</button>
+                        <button type="button" class="btn" id="tripAttachDone"><?php echo womgo_te('common.done'); ?></button>
                     </div>
                 </div>
             </dialog>
         </div>
         <div class="btn-row trip-general-notes-edit-actions">
-            <button class="btn" type="submit">Save</button>
-            <button type="button" class="btn secondary" id="tripNotesCancelBtn">Cancel</button>
+            <button class="btn" type="submit"><?php echo womgo_te('common.save'); ?></button>
+            <button type="button" class="btn secondary" id="tripNotesCancelBtn"><?php echo womgo_te('common.cancel'); ?></button>
         </div>
     </form>
     <?php foreach ($tripNoteAttachments as $a) { ?>
@@ -713,6 +725,8 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
             var doneBtn = document.getElementById('tripAttachDone');
             var fileEl = document.getElementById('note_attachments');
             var countEl = document.getElementById('tripAttachCount');
+            var fileNameEl = document.getElementById('tripAttachFileName');
+            var fileNameDefault = fileNameEl ? fileNameEl.textContent : '';
             var openDlg = function () {
                 if (typeof dlg.showModal === 'function') { dlg.showModal(); }
                 else { dlg.setAttribute('open', ''); }
@@ -722,13 +736,26 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
                 else { dlg.removeAttribute('open'); }
             };
             var updateCount = function () {
-                if (!fileEl || !countEl) { return; }
+                if (!fileEl) { return; }
                 var n = fileEl.files ? fileEl.files.length : 0;
-                if (n > 0) {
-                    countEl.textContent = n === 1 ? '1 file selected' : n + ' files selected';
-                    countEl.hidden = false;
-                } else {
-                    countEl.hidden = true;
+                var oneLabel = <?php echo json_encode(womgo_t('trip.file_selected_one'), JSON_UNESCAPED_SLASHES); ?>;
+                var manyLabel = <?php echo json_encode(womgo_t('trip.file_selected_many'), JSON_UNESCAPED_SLASHES); ?>;
+                if (countEl) {
+                    if (n > 0) {
+                        countEl.textContent = n === 1 ? oneLabel : manyLabel.replace('{n}', n);
+                        countEl.hidden = false;
+                    } else {
+                        countEl.hidden = true;
+                    }
+                }
+                if (fileNameEl) {
+                    if (n === 0) {
+                        fileNameEl.textContent = fileNameDefault;
+                    } else if (n === 1) {
+                        fileNameEl.textContent = fileEl.files[0].name;
+                    } else {
+                        fileNameEl.textContent = manyLabel.replace('{n}', n);
+                    }
                 }
             };
             attachBtn.addEventListener('click', openDlg);
@@ -745,7 +772,7 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
                 var current = btn.getAttribute('data-current-name') || '';
                 var renameForm = document.getElementById(formId);
                 if (!renameForm) { return; }
-                var next = window.prompt('Rename file', current);
+                var next = window.prompt(<?php echo json_encode(womgo_t('trip.rename_file'), JSON_UNESCAPED_SLASHES); ?>, current);
                 if (next === null) { return; }
                 next = next.trim();
                 if (next === '' || next === current) { return; }
@@ -764,37 +791,37 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
 <dialog class="item-rating-dialog" id="itemRatingDialog" aria-labelledby="itemRatingDialogTitle">
     <div class="item-rating-dialog__inner">
         <div class="item-rating-dialog__head">
-            <h2 id="itemRatingDialogTitle" class="item-rating-dialog__title">Rate this</h2>
-            <button type="button" class="item-rating-dialog__close" id="itemRatingClose" aria-label="Close">&times;</button>
+            <h2 id="itemRatingDialogTitle" class="item-rating-dialog__title"><?php echo womgo_te('trip.rate_this'); ?></h2>
+            <button type="button" class="item-rating-dialog__close" id="itemRatingClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
         </div>
         <p class="item-rating-dialog__subtitle" id="itemRatingSubtitle"></p>
-        <div class="star-rating-input item-rating-dialog__stars" id="itemRatingStars" role="group" aria-label="Star rating">
+        <div class="star-rating-input item-rating-dialog__stars" id="itemRatingStars" role="group" aria-label="<?php echo womgo_te('trip.star_rating'); ?>">
             <?php for ($s = 1; $s <= 5; $s++) { ?>
             <button type="button" class="star-rating-input__star-btn" data-rating="<?php echo $s; ?>"
-                aria-label="<?php echo $s; ?> star<?php echo $s === 1 ? '' : 's'; ?>">
+                aria-label="<?php echo $s === 1 ? womgo_te('trip.star_one') : womgo_te('trip.star_many', ['n' => $s]); ?>">
                 <span aria-hidden="true">&#9733;</span>
             </button>
             <?php } ?>
         </div>
         <div class="field item-rating-dialog__field">
-            <label for="itemRatingNotes">Review notes</label>
+            <label for="itemRatingNotes"><?php echo womgo_te('trip.review_notes'); ?></label>
             <textarea id="itemRatingNotes" rows="3" maxlength="<?php echo (int) WOMGO_REVIEW_NOTES_MAX; ?>"
-                placeholder="Short and sweet — what stood out?"></textarea>
+                placeholder="<?php echo womgo_te('trip.review_placeholder'); ?>"></textarea>
             <p class="item-rating-dialog__counter">
-                <span id="itemRatingCount">0</span> / <?php echo (int) WOMGO_REVIEW_NOTES_MAX; ?> · keep it short and sweet
+                <span id="itemRatingCount">0</span> / <?php echo (int) WOMGO_REVIEW_NOTES_MAX; ?> · <?php echo womgo_te('trip.review_counter_suffix'); ?>
             </p>
         </div>
         <div class="field item-rating-dialog__field">
-            <label for="itemRatingLocation">Address / location</label>
+            <label for="itemRatingLocation"><?php echo womgo_te('trip.address_location'); ?></label>
             <input type="text" id="itemRatingLocation" maxlength="200"
-                placeholder="Address, neighborhood, or a place name">
-            <p class="item-rating-dialog__hint">Adding the address makes it easier for others to find the best (and avoid the worst) spots.</p>
+                placeholder="<?php echo womgo_te('trip.address_placeholder'); ?>">
+            <p class="item-rating-dialog__hint"><?php echo womgo_te('trip.address_hint'); ?></p>
         </div>
         <p class="item-rating-dialog__error" id="itemRatingError" hidden></p>
         <div class="btn-row item-rating-dialog__actions">
-            <button type="button" class="btn" id="itemRatingSave">Save</button>
-            <button type="button" class="btn secondary" id="itemRatingCancel">Cancel</button>
-            <button type="button" class="btn ghost item-rating-dialog__remove" id="itemRatingRemove">Remove rating</button>
+            <button type="button" class="btn" id="itemRatingSave"><?php echo womgo_te('common.save'); ?></button>
+            <button type="button" class="btn secondary" id="itemRatingCancel"><?php echo womgo_te('common.cancel'); ?></button>
+            <button type="button" class="btn ghost item-rating-dialog__remove" id="itemRatingRemove"><?php echo womgo_te('trip.remove_rating'); ?></button>
         </div>
     </div>
 </dialog>
@@ -939,7 +966,7 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
         }
         var direct = locationDirectUrl(loc);
         var url = direct || ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc));
-        var title = direct ? 'Open link' : 'Open in Google Maps';
+        var title = direct ? <?php echo json_encode(womgo_t('trip.open_link'), JSON_UNESCAPED_SLASHES); ?> : <?php echo json_encode(womgo_t('trip.open_in_maps'), JSON_UNESCAPED_SLASHES); ?>;
         var textHtml = '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" title="'
             + escapeHtml(title) + '">' + escapeHtml(loc) + '</a>';
         if (existing) {
@@ -1009,7 +1036,7 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
             return r.json().catch(function () { return { ok: false }; });
         }).then(function (res) {
             if (!res || !res.ok) {
-                setError((res && res.error) || 'Could not save. Please try again.');
+                setError((res && res.error) || <?php echo json_encode(womgo_t('trip.could_not_save'), JSON_UNESCAPED_SLASHES); ?>);
                 return;
             }
             if (activeRateEl) {
@@ -1021,7 +1048,7 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
             updateBodyLocation(activeItemId, res.location || '');
             closeDlg();
         }).catch(function () {
-            setError('Could not save. Please try again.');
+            setError(<?php echo json_encode(womgo_t('trip.could_not_save'), JSON_UNESCAPED_SLASHES); ?>);
         }).finally(function () {
             busy = false;
             if (saveBtn) { saveBtn.disabled = false; }
@@ -1031,7 +1058,7 @@ if ($generalNotes !== '' || $tripNoteAttachments !== [] || $canEdit) { ?>
     if (saveBtn) {
         saveBtn.addEventListener('click', function () {
             if (currentRating === null) {
-                setError('Pick a star rating first.');
+                setError(<?php echo json_encode(womgo_t('trip.pick_rating'), JSON_UNESCAPED_SLASHES); ?>);
                 return;
             }
             persist(currentRating, notesEl ? notesEl.value : '');
@@ -1153,27 +1180,27 @@ if ($hasMapPoints || $canEdit) {
 <dialog class="trip-map-dialog" id="tripMapDialog" aria-labelledby="tripMapDialogTitle">
     <div class="trip-map-dialog__inner">
         <div class="trip-map-dialog__head">
-            <h2 id="tripMapDialogTitle" class="trip-map-dialog__title">Trip map</h2>
+            <h2 id="tripMapDialogTitle" class="trip-map-dialog__title"><?php echo womgo_te('trip.map_title'); ?></h2>
             <div class="trip-map-dialog__head-actions">
                 <?php if ($canEdit) { ?>
                 <button type="button" class="trip-map-dialog__edit-toggle" id="tripMapEditToggle"
-                        aria-pressed="false" aria-label="Edit map" title="Edit map">
+                        aria-pressed="false" aria-label="<?php echo womgo_te('trip.map_edit'); ?>" title="<?php echo womgo_te('trip.map_edit'); ?>">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"
                          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M12 20h9"/>
                         <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
                     </svg>
-                    <span class="trip-map-dialog__edit-label">Done</span>
+                    <span class="trip-map-dialog__edit-label"><?php echo womgo_te('common.done'); ?></span>
                 </button>
                 <?php } ?>
-                <button type="button" class="trip-map-dialog__close" id="tripMapDialogClose" aria-label="Close">&times;</button>
+                <button type="button" class="trip-map-dialog__close" id="tripMapDialogClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
             </div>
         </div>
         <?php if ($canEdit) { ?>
         <div class="trip-edit-map-search" id="tripMapSearchWrap" hidden>
             <input type="text" id="tripMapSearch" class="trip-edit-map-search-input"
-                placeholder="Search for a place or address…" autocomplete="off">
-            <button type="button" class="btn secondary" id="tripMapSearchBtn">Search</button>
+                placeholder="<?php echo womgo_te('trip.map_search_placeholder'); ?>" autocomplete="off">
+            <button type="button" class="btn secondary" id="tripMapSearchBtn"><?php echo womgo_te('common.search'); ?></button>
             <ul class="trip-edit-map-search-results" id="tripMapResults" hidden></ul>
         </div>
         <?php } ?>
@@ -1183,7 +1210,7 @@ if ($hasMapPoints || $canEdit) {
             <div class="trip-edit-map-actions" style="margin-top:0.6rem">
                 <span class="hint" id="tripMapCount"></span>
             </div>
-            <p class="hint" style="margin:0.4rem 0 0">Search, or press and hold the map to drop a pointer. Drag a pointer to move it, or click it to add a label, link an itinerary item, or remove it.</p>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('trip.map_edit_hint'); ?></p>
         </div>
         <?php } ?>
     </div>
@@ -1206,6 +1233,22 @@ if ($hasMapPoints || $canEdit) {
     var tripId = <?php echo json_encode((string) $trip['id']); ?>;
     var tripItems = <?php echo json_encode($mapItemChoices, JSON_UNESCAPED_UNICODE) ?: '[]'; ?>;
     var countEl = document.getElementById('tripMapCount');
+    var T = <?php echo json_encode([
+        'no_pointers' => womgo_t('trip.map_no_pointers'),
+        'one_pointer' => womgo_t('trip.map_one_pointer'),
+        'many_pointers' => womgo_t('trip.map_many_pointers'),
+        'saved' => womgo_t('trip.map_saved_suffix'),
+        'error' => womgo_t('trip.map_error_suffix'),
+        'open_in_itinerary' => womgo_t('trip.map_open_in_itinerary'),
+        'link_item_option' => womgo_t('trip.map_link_item_option'),
+        'add_items_first' => womgo_t('trip.map_add_items_first'),
+        'label_placeholder' => womgo_t('trip.map_label_placeholder'),
+        'save' => womgo_t('common.save'),
+        'remove' => womgo_t('common.remove'),
+        'no_places' => womgo_t('trip.map_no_places'),
+        'edit_map' => womgo_t('trip.map_edit'),
+        'done_editing' => womgo_t('trip.map_done_editing'),
+    ], JSON_UNESCAPED_SLASHES); ?>;
 
     function escapeHtml(s) {
         return String(s).replace(/[&<>"']/g, function (c) {
@@ -1266,9 +1309,9 @@ if ($hasMapPoints || $canEdit) {
     function updateCount(status) {
         if (!countEl) { return; }
         var n = markerList.length;
-        var base = n === 0 ? 'No pointers yet' : (n === 1 ? '1 pointer' : n + ' pointers');
-        if (status === 'saved') { base += ' · Saved'; }
-        else if (status === 'error') { base += ' · Could not save'; }
+        var base = n === 0 ? T.no_pointers : (n === 1 ? T.one_pointer : T.many_pointers.replace('{n}', n));
+        if (status === 'saved') { base += ' · ' + T.saved; }
+        else if (status === 'error') { base += ' · ' + T.error; }
         countEl.textContent = base;
     }
 
@@ -1305,7 +1348,7 @@ if ($hasMapPoints || $canEdit) {
             html += '<div class="trip-map-view-popup-label">' + escapeHtml(String(label)) + '</div>';
         }
         if (linkable) {
-            html += '<button type="button" class="trip-map-view-popup-link" data-item-id="' + escapeHtml(itemId) + '">Open in itinerary</button>';
+            html += '<button type="button" class="trip-map-view-popup-link" data-item-id="' + escapeHtml(itemId) + '">' + escapeHtml(T.open_in_itinerary) + '</button>';
         }
         html += '</div>';
         return html;
@@ -1316,21 +1359,21 @@ if ($hasMapPoints || $canEdit) {
         var itemId = marker._pointItemId || '';
         var picker;
         if (tripItems.length > 0) {
-            var opts = '<option value="">— Link to an itinerary item —</option>';
+            var opts = '<option value="">' + escapeHtml(T.link_item_option) + '</option>';
             tripItems.forEach(function (it) {
                 var sel = it.id === itemId ? ' selected' : '';
                 opts += '<option value="' + escapeHtml(it.id) + '"' + sel + '>' + escapeHtml(it.title) + '</option>';
             });
             picker = '<select class="trip-map-popup-select">' + opts + '</select>';
         } else {
-            picker = '<p class="trip-map-popup-hint">Add itinerary items first to link them here.</p>';
+            picker = '<p class="trip-map-popup-hint">' + escapeHtml(T.add_items_first) + '</p>';
         }
         return '<div class="trip-map-popup">' +
-            '<input type="text" class="trip-map-popup-input" maxlength="120" placeholder="Label (optional)" value="' + escapeHtml(label) + '">' +
+            '<input type="text" class="trip-map-popup-input" maxlength="120" placeholder="' + escapeHtml(T.label_placeholder) + '" value="' + escapeHtml(label) + '">' +
             picker +
             '<div class="trip-map-popup-actions">' +
-            '<button type="button" class="trip-map-popup-save">Save</button>' +
-            '<button type="button" class="trip-map-popup-remove">Remove</button>' +
+            '<button type="button" class="trip-map-popup-save">' + escapeHtml(T.save) + '</button>' +
+            '<button type="button" class="trip-map-popup-remove">' + escapeHtml(T.remove) + '</button>' +
             '</div>' +
             '</div>';
     }
@@ -1524,7 +1567,7 @@ if ($hasMapPoints || $canEdit) {
             if (!list.length) {
                 var li = document.createElement('li');
                 li.className = 'trip-edit-map-search-empty';
-                li.textContent = 'No places found.';
+                li.textContent = T.no_places;
                 resultsEl.appendChild(li);
                 resultsEl.hidden = false;
                 return;
@@ -1630,8 +1673,8 @@ if ($hasMapPoints || $canEdit) {
         if (editHints) { editHints.hidden = !edit; }
         if (editToggle) {
             editToggle.setAttribute('aria-pressed', edit ? 'true' : 'false');
-            editToggle.setAttribute('aria-label', edit ? 'Done editing map' : 'Edit map');
-            editToggle.setAttribute('title', edit ? 'Done editing map' : 'Edit map');
+            editToggle.setAttribute('aria-label', edit ? T.done_editing : T.edit_map);
+            editToggle.setAttribute('title', edit ? T.done_editing : T.edit_map);
             editToggle.classList.toggle('is-active', edit);
         }
         if (map) { setTimeout(function () { map.invalidateSize(); }, 50); }

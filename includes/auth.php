@@ -190,6 +190,11 @@ function womgo_pending_registration_issue(
     $email = womgo_normalize_email($email);
     $ret = womgo_safe_return_target($returnTarget);
     $ip = isset($_SERVER['REMOTE_ADDR']) ? substr((string) $_SERVER['REMOTE_ADDR'], 0, 45) : null;
+    // Remember the language the visitor is registering in (resolved from their
+    // OS / browser), so the created account starts in that locale even if the
+    // confirmation link is opened later on a different device.
+    $locale = function_exists('womgo_locale') ? womgo_locale() : womgo_default_locale();
+    $hasLocaleCol = womgo_db_add_column_if_missing($pdo, 'pending_registrations', 'locale', 'VARCHAR(8) NULL DEFAULT NULL AFTER requested_ip');
 
     $pdo->prepare('DELETE FROM pending_registrations WHERE email = ? AND user_id IS NULL')->execute([$email]);
     $pdo->prepare('DELETE FROM pending_registrations WHERE expires_at < (NOW() - INTERVAL 1 DAY)')->execute();
@@ -199,19 +204,36 @@ function womgo_pending_registration_issue(
         ->modify('+' . WOMGO_PENDING_REGISTRATION_TTL_MINUTES . ' minutes')
         ->format('Y-m-d H:i:s');
 
-    $pdo->prepare(
-        'INSERT INTO pending_registrations
-            (token_hash, name, email, remember_device, return_target, expires_at, requested_ip)
-         VALUES (?, ?, ?, ?, ?, ?, ?)'
-    )->execute([
-        womgo_token_hash($plain),
-        mb_substr(trim($name), 0, 120),
-        $email,
-        $rememberDevice ? 1 : 0,
-        $ret,
-        $expires,
-        $ip,
-    ]);
+    if ($hasLocaleCol) {
+        $pdo->prepare(
+            'INSERT INTO pending_registrations
+                (token_hash, name, email, remember_device, return_target, expires_at, requested_ip, locale)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            womgo_token_hash($plain),
+            mb_substr(trim($name), 0, 120),
+            $email,
+            $rememberDevice ? 1 : 0,
+            $ret,
+            $expires,
+            $ip,
+            $locale,
+        ]);
+    } else {
+        $pdo->prepare(
+            'INSERT INTO pending_registrations
+                (token_hash, name, email, remember_device, return_target, expires_at, requested_ip)
+             VALUES (?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            womgo_token_hash($plain),
+            mb_substr(trim($name), 0, 120),
+            $email,
+            $rememberDevice ? 1 : 0,
+            $ret,
+            $expires,
+            $ip,
+        ]);
+    }
 
     return [
         'plain' => $plain,
@@ -227,8 +249,10 @@ function womgo_pending_registration_find_valid(PDO $pdo, string $plainToken): ?a
     if (!womgo_token_valid_format($plainToken)) {
         return null;
     }
+    $hasLocaleCol = womgo_db_has_column($pdo, 'pending_registrations', 'locale');
+    $localeCol = $hasLocaleCol ? ', locale' : '';
     $st = $pdo->prepare(
-        'SELECT id, name, email, remember_device, return_target, expires_at
+        'SELECT id, name, email, remember_device, return_target, expires_at' . $localeCol . '
          FROM pending_registrations
          WHERE token_hash = ? AND expires_at > NOW()
          LIMIT 1'
@@ -246,6 +270,9 @@ function womgo_pending_registration_find_valid(PDO $pdo, string $plainToken): ?a
         'remember_device' => (int) $row['remember_device'] === 1,
         'return_target' => womgo_safe_return_target((string) $row['return_target']),
         'expires_at' => (string) $row['expires_at'],
+        'locale' => ($hasLocaleCol && isset($row['locale']) && is_string($row['locale']) && $row['locale'] !== '')
+            ? (string) $row['locale']
+            : null,
     ];
 }
 
@@ -476,37 +503,45 @@ function womgo_mark_user_logged_in(PDO $pdo, string $userId, bool $rememberDevic
  *
  * @return array{ok: bool, error: string}
  */
-function womgo_login_token_send_email(string $email, string $name, string $plainToken): array
+function womgo_login_token_send_email(string $email, string $name, string $plainToken, ?string $locale = null): array
 {
+    $locale = $locale ?? (function_exists('womgo_locale') ? womgo_locale() : womgo_default_locale());
     $link = womgo_verify_login_url($plainToken);
     $linkEsc = htmlspecialchars($link, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $ttl = (int) WOMGO_LOGIN_TOKEN_TTL_MINUTES;
-    $nameEsc = $name !== '' ? htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : '';
-    $greeting = $name !== '' ? ('Hi ' . $nameEsc . ',') : 'Hi,';
+
+    $greetingText = $name !== ''
+        ? womgo_t_locale($locale, 'email.greeting_named', ['name' => $name])
+        : womgo_t_locale($locale, 'email.greeting');
+    $greetingEsc = htmlspecialchars($greetingText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $bodyHtml = womgo_t_locale($locale, 'email.signin_body', ['app' => '<strong>womgo</strong>']);
+    $buttonText = htmlspecialchars(womgo_t_locale($locale, 'email.signin_button'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $copyLinkText = htmlspecialchars(womgo_t_locale($locale, 'email.copy_link'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $expiresText = htmlspecialchars(womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $ignoreText = htmlspecialchars(womgo_t_locale($locale, 'email.ignore_line'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
     $html = '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1e293b;max-width:520px">'
-        . '<p style="margin:0 0 1rem">' . $greeting . '</p>'
-        . '<p style="margin:0 0 1rem">Click the button below to sign in to <strong>womgo</strong> and pick up where you left off.</p>'
+        . '<p style="margin:0 0 1rem">' . $greetingEsc . '</p>'
+        . '<p style="margin:0 0 1rem">' . $bodyHtml . '</p>'
         . '<p style="margin:1.25rem 0">'
         .   '<a href="' . $linkEsc . '" '
         .       'style="display:inline-block;background:#095c58;color:#ffffff;text-decoration:none;'
-        .       'padding:0.7rem 1.2rem;border-radius:0.5rem;font-weight:600">Sign in to womgo</a>'
+        .       'padding:0.7rem 1.2rem;border-radius:0.5rem;font-weight:600">' . $buttonText . '</a>'
         . '</p>'
-        . '<p style="margin:0 0 0.5rem;color:#475569;font-size:13px">Or copy this link into your browser:</p>'
+        . '<p style="margin:0 0 0.5rem;color:#475569;font-size:13px">' . $copyLinkText . '</p>'
         . '<p style="margin:0 0 1rem;word-break:break-all;font-size:13px">'
         .   '<a href="' . $linkEsc . '" style="color:#095c58">' . $linkEsc . '</a>'
         . '</p>'
-        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">This link expires in ' . $ttl . ' minutes. '
-        . 'If you did not request it, you can safely ignore this email.</p>'
+        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">' . $expiresText . ' ' . $ignoreText . '</p>'
         . '</div>';
 
-    $plain = ($name !== '' ? 'Hi ' . $name . ",\n\n" : "Hi,\n\n")
-        . "Click the link below to sign in to womgo:\n\n"
+    $plain = $greetingText . "\n\n"
+        . womgo_t_locale($locale, 'email.signin_plain_intro') . "\n\n"
         . $link . "\n\n"
-        . "This link expires in " . $ttl . " minutes.\n"
-        . "If you did not request it, you can safely ignore this email.\n";
+        . womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]) . "\n"
+        . womgo_t_locale($locale, 'email.ignore_line') . "\n";
 
-    return womgo_send_mail($email, $name, 'Sign in to womgo', $html, $plain);
+    return womgo_send_mail($email, $name, womgo_t_locale($locale, 'email.signin_subject'), $html, $plain);
 }
 
 /**
@@ -514,35 +549,43 @@ function womgo_login_token_send_email(string $email, string $name, string $plain
  *
  * @return array{ok: bool, error: string}
  */
-function womgo_pending_registration_send_email(string $email, string $name, string $plainToken): array
+function womgo_pending_registration_send_email(string $email, string $name, string $plainToken, ?string $locale = null): array
 {
+    $locale = $locale ?? (function_exists('womgo_locale') ? womgo_locale() : womgo_default_locale());
     $link = womgo_verify_login_url($plainToken);
     $linkEsc = htmlspecialchars($link, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $ttl = (int) WOMGO_PENDING_REGISTRATION_TTL_MINUTES;
-    $nameEsc = $name !== '' ? htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') : '';
-    $greeting = $name !== '' ? ('Hi ' . $nameEsc . ',') : 'Hi,';
+
+    $greetingText = $name !== ''
+        ? womgo_t_locale($locale, 'email.greeting_named', ['name' => $name])
+        : womgo_t_locale($locale, 'email.greeting');
+    $greetingEsc = htmlspecialchars($greetingText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $bodyHtml = womgo_t_locale($locale, 'email.confirm_body', ['app' => '<strong>womgo</strong>']);
+    $buttonText = htmlspecialchars(womgo_t_locale($locale, 'email.confirm_button'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $copyLinkText = htmlspecialchars(womgo_t_locale($locale, 'email.copy_link'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $expiresText = htmlspecialchars(womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $ignoreText = htmlspecialchars(womgo_t_locale($locale, 'email.ignore_line'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
     $html = '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1e293b;max-width:520px">'
-        . '<p style="margin:0 0 1rem">' . $greeting . '</p>'
-        . '<p style="margin:0 0 1rem">Welcome to <strong>womgo</strong>! Confirm your email below to finish setting up your account and start planning trips.</p>'
+        . '<p style="margin:0 0 1rem">' . $greetingEsc . '</p>'
+        . '<p style="margin:0 0 1rem">' . $bodyHtml . '</p>'
         . '<p style="margin:1.25rem 0">'
         .   '<a href="' . $linkEsc . '" '
         .       'style="display:inline-block;background:#095c58;color:#ffffff;text-decoration:none;'
-        .       'padding:0.7rem 1.2rem;border-radius:0.5rem;font-weight:600">Confirm my email</a>'
+        .       'padding:0.7rem 1.2rem;border-radius:0.5rem;font-weight:600">' . $buttonText . '</a>'
         . '</p>'
-        . '<p style="margin:0 0 0.5rem;color:#475569;font-size:13px">Or copy this link into your browser:</p>'
+        . '<p style="margin:0 0 0.5rem;color:#475569;font-size:13px">' . $copyLinkText . '</p>'
         . '<p style="margin:0 0 1rem;word-break:break-all;font-size:13px">'
         .   '<a href="' . $linkEsc . '" style="color:#095c58">' . $linkEsc . '</a>'
         . '</p>'
-        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">This link expires in ' . $ttl . ' minutes. '
-        . 'If you did not request it, you can safely ignore this email.</p>'
+        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">' . $expiresText . ' ' . $ignoreText . '</p>'
         . '</div>';
 
-    $plain = ($name !== '' ? 'Hi ' . $name . ",\n\n" : "Hi,\n\n")
-        . "Welcome to womgo. Confirm your email by opening this link:\n\n"
+    $plain = $greetingText . "\n\n"
+        . womgo_t_locale($locale, 'email.confirm_plain_intro') . "\n\n"
         . $link . "\n\n"
-        . "This link expires in " . $ttl . " minutes.\n"
-        . "If you did not request it, you can safely ignore this email.\n";
+        . womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]) . "\n"
+        . womgo_t_locale($locale, 'email.ignore_line') . "\n";
 
-    return womgo_send_mail($email, $name, 'Welcome to womgo — confirm your email', $html, $plain);
+    return womgo_send_mail($email, $name, womgo_t_locale($locale, 'email.confirm_subject'), $html, $plain);
 }

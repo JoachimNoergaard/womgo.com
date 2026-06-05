@@ -61,7 +61,7 @@ function womgo_digest_trips_with_items_on_date(PDO $pdo, string $itemDate): arra
 /**
  * Owner plus trip_members, keyed by user id.
  *
- * @return array<string, array{id:string,name:string,email:string}>
+ * @return array<string, array{id:string,name:string,email:string,locale:?string}>
  */
 function womgo_digest_trip_participants(PDO $pdo, string $tripId): array
 {
@@ -78,6 +78,7 @@ function womgo_digest_trip_participants(PDO $pdo, string $tripId): array
             'id' => (string) $owner['id'],
             'name' => (string) $owner['name'],
             'email' => (string) $owner['email'],
+            'locale' => null,
         ];
     }
     foreach (womgo_list_trip_members($pdo, $tripId) as $m) {
@@ -85,7 +86,28 @@ function womgo_digest_trip_participants(PDO $pdo, string $tripId): array
             'id' => $m['user_id'],
             'name' => $m['name'],
             'email' => $m['email'],
+            'locale' => null,
         ];
+    }
+
+    // Attach each participant's saved interface language (best effort: the column
+    // may not exist on older installs), so the email is sent in their language.
+    if ($byId !== [] && womgo_db_has_column($pdo, 'users', 'locale')) {
+        $ids = array_keys($byId);
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        try {
+            $lst = $pdo->prepare('SELECT id, locale FROM users WHERE id IN (' . $placeholders . ')');
+            $lst->execute(array_values($ids));
+            foreach ($lst->fetchAll() as $r) {
+                $uid = (string) $r['id'];
+                $loc = $r['locale'] ?? null;
+                if (isset($byId[$uid]) && is_string($loc) && $loc !== '') {
+                    $byId[$uid]['locale'] = $loc;
+                }
+            }
+        } catch (PDOException $e) {
+            // Leave locales as null; messages fall back to the default language.
+        }
     }
 
     return $byId;
@@ -253,15 +275,24 @@ function womgo_digest_build_message(
     string $digestDateYmd,
     string $tripUrl,
     string $unsubscribeUrl,
-    array $items
+    array $items,
+    ?string $locale = null
 ): array {
-    $dateLabel = womgo_fmt_date($digestDateYmd, $digestDateYmd);
-    $subject = 'Tomorrow: ' . $tripName . ' — ' . $dateLabel;
-    $nameEsc = $recipientName !== ''
-        ? htmlspecialchars($recipientName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
-        : '';
-    $greeting = $recipientName !== '' ? ('Hi ' . $nameEsc . ',') : 'Hi,';
-    $tripEsc = htmlspecialchars($tripName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $locale = $locale ?? womgo_default_locale();
+    $dateLabel = womgo_fmt_date($digestDateYmd, $digestDateYmd, $locale);
+    $subject = womgo_t_locale($locale, 'digest.subject', ['trip' => $tripName, 'date' => $dateLabel]);
+
+    $greetingText = $recipientName !== ''
+        ? womgo_t_locale($locale, 'digest.greeting_named', ['name' => $recipientName])
+        : womgo_t_locale($locale, 'digest.greeting');
+    $introText = womgo_t_locale($locale, 'digest.intro');
+    $reasonText = womgo_t_locale($locale, 'digest.footer_reason');
+    $unsubLabel = womgo_t_locale($locale, 'digest.unsubscribe');
+
+    $greetingEsc = htmlspecialchars($greetingText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $introEsc = htmlspecialchars($introText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $reasonEsc = htmlspecialchars($reasonText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $unsubLabelEsc = htmlspecialchars($unsubLabel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $dateEsc = htmlspecialchars($dateLabel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $urlEsc = htmlspecialchars($tripUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $unsubEsc = htmlspecialchars($unsubscribeUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -274,8 +305,8 @@ function womgo_digest_build_message(
     $listEsc = htmlspecialchars($listPlain, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
     $html = '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1e293b;max-width:520px">'
-        . '<p style="margin:0 0 1rem">' . $greeting . '</p>'
-        . '<p style="margin:0 0 0.75rem">Here is what is planned for tomorrow:</p>'
+        . '<p style="margin:0 0 1rem">' . $greetingEsc . '</p>'
+        . '<p style="margin:0 0 0.75rem">' . $introEsc . '</p>'
         . '<div style="margin:0 0 1.25rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:0.5rem;overflow:hidden">'
         . '<div style="padding:0.65rem 1rem;background:#eef5f5;border-bottom:1px solid #e2e8f0;'
         . 'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-weight:700;font-size:15px;color:#0f172a">' . $dateEsc . '</div>'
@@ -284,17 +315,17 @@ function womgo_digest_build_message(
         . 'white-space:pre-wrap;word-break:break-word">' . $listEsc . '</pre>'
         . '</div>'
         . '<p style="margin:1.25rem 0"><a href="' . $urlEsc . '" style="color:#095c58">' . $urlEsc . '</a></p>'
-        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">You receive this because you are a participant on this trip.</p>'
-        . '<p style="margin:0.75rem 0 0;font-size:12px"><a href="' . $unsubEsc . '" style="color:#64748b">Unsubscribe from tomorrow’s plan emails for this trip</a></p>'
+        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">' . $reasonEsc . '</p>'
+        . '<p style="margin:0.75rem 0 0;font-size:12px"><a href="' . $unsubEsc . '" style="color:#64748b">' . $unsubLabelEsc . '</a></p>'
         . '</div>';
 
-    $plain = ($recipientName !== '' ? 'Hi ' . $recipientName . ",\n\n" : "Hi,\n\n")
-        . "Here is what is planned on {$tripName}:\n\n"
+    $plain = $greetingText . "\n\n"
+        . womgo_t_locale($locale, 'digest.intro_plain', ['trip' => $tripName]) . "\n\n"
         . $dateLabel . "\n"
         . $listPlain . "\n\n"
-        . "View the full trip:\n{$tripUrl}\n\n"
-        . "You receive this because you are a participant on this trip.\n"
-        . "Unsubscribe from tomorrow’s plan emails for this trip:\n{$unsubscribeUrl}\n";
+        . womgo_t_locale($locale, 'digest.view_full_trip') . "\n{$tripUrl}\n\n"
+        . $reasonText . "\n"
+        . $unsubLabel . ":\n{$unsubscribeUrl}\n";
 
     return ['subject' => $subject, 'html' => $html, 'plain' => $plain];
 }
@@ -316,13 +347,17 @@ function womgo_digest_send_to_user(
         return ['ok' => true, 'error' => '', 'skipped' => true];
     }
     $unsubscribeUrl = womgo_digest_unsubscribe_url($user['id'], $trip['id']);
+    $recipientLocale = isset($user['locale']) && is_string($user['locale']) && $user['locale'] !== ''
+        ? $user['locale']
+        : womgo_default_locale();
     $msg = womgo_digest_build_message(
         $user['name'],
         $trip['name'],
         $digestDateYmd,
         womgo_trip_public_url($trip['id']),
         $unsubscribeUrl,
-        $items
+        $items,
+        $recipientLocale
     );
     $send = womgo_send_mail(
         $user['email'],
