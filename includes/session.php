@@ -134,11 +134,13 @@ function womgo_is_public_page(): bool
         return true;
     }
 
-    return $base === 'login.php'
+    return $base === 'landing.php'
+        || $base === 'login.php'
         || $base === 'logout.php'
         || $base === 'about.php'
         || $base === 'register.php'
         || $base === 'verify-login.php'
+        || $base === 'verify-email-change.php'
         || $base === 'digest-unsubscribe.php'
         || $base === 'trip.php'
         || $base === 'file.php';
@@ -183,6 +185,133 @@ function womgo_web_href(string $path): string
     return womgo_web_base_href() . ltrim($path, '/');
 }
 
+/**
+ * Cache-busting query for a static file under the site root (e.g. assets/style.css).
+ * Uses filemtime so clients keep long-lived cache entries but fetch again when the file changes.
+ */
+function womgo_asset_version(string $webPath): string
+{
+    static $cache = [];
+    $path = ltrim($webPath, '/');
+    if (($queryPos = strpos($path, '?')) !== false) {
+        $path = substr($path, 0, $queryPos);
+    }
+    if ($path === 'assets/style.php') {
+        return womgo_style_bundle_version();
+    }
+    if (array_key_exists($path, $cache)) {
+        return $cache[$path];
+    }
+    $fsPath = dirname(__DIR__) . '/' . $path;
+    $cache[$path] = is_file($fsPath) ? '?v=' . (string) filemtime($fsPath) : '';
+
+    return $cache[$path];
+}
+
+/**
+ * Version token for assets/style.php — bumps when style.css or any local url() asset changes.
+ */
+function womgo_style_bundle_version(): string
+{
+    static $cached = null;
+    if ($cached !== null) {
+        return $cached;
+    }
+
+    $assetsDir = dirname(__DIR__) . '/assets';
+    $cssPath = $assetsDir . '/style.css';
+    if (!is_file($cssPath)) {
+        $cached = '';
+
+        return $cached;
+    }
+
+    $mtime = filemtime($cssPath);
+    $bundleMtime = $mtime !== false ? $mtime : 0;
+    $css = file_get_contents($cssPath);
+    if (is_string($css)
+        && preg_match_all("/url\\(['\"]?(?!https?:\\/\\/|data:)([^)\"']+)['\"]?\\)/i", $css, $matches) > 0
+    ) {
+        foreach ($matches[1] as $rel) {
+            $assetPath = realpath($assetsDir . '/' . trim((string) $rel));
+            if ($assetPath !== false && is_file($assetPath) && str_starts_with($assetPath, $assetsDir)) {
+                $assetMtime = filemtime($assetPath);
+                if ($assetMtime !== false) {
+                    $bundleMtime = max($bundleMtime, $assetMtime);
+                }
+            }
+        }
+    }
+
+    $cached = '?v=' . (string) $bundleMtime;
+
+    return $cached;
+}
+
+/** Web path to a static asset, with a version query when the file exists on disk. */
+function womgo_asset_href(string $path): string
+{
+    $normalized = ltrim($path, '/');
+    $pathOnly = $normalized;
+    if (($queryPos = strpos($normalized, '?')) !== false) {
+        $pathOnly = substr($normalized, 0, $queryPos);
+    }
+
+    return womgo_web_href($pathOnly . womgo_asset_version($pathOnly));
+}
+
+/** Absolute URL to a static asset (for manifests, Open Graph, etc.). */
+function womgo_asset_url(string $path): string
+{
+    if (defined('WOMGO_PUBLIC_BASE_URL') && trim((string) WOMGO_PUBLIC_BASE_URL) !== '') {
+        $base = rtrim((string) WOMGO_PUBLIC_BASE_URL, '/');
+    } else {
+        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (isset($_SERVER['SERVER_PORT']) && (string) $_SERVER['SERVER_PORT'] === '443');
+        $base = ($https ? 'https' : 'http') . '://' . ((string) ($_SERVER['HTTP_HOST'] ?? 'womgo.com'));
+    }
+
+    return $base . '/' . ltrim(womgo_asset_href($path), '/');
+}
+
+/**
+ * Link to a trip page. Set offlineRefresh after an edit so the saved offline copy is updated.
+ *
+ * @param array<string, scalar|null> $query
+ */
+function womgo_trip_page_href(string $tripId, array $opts = []): string
+{
+    $offlineRefresh = (bool) ($opts['offlineRefresh'] ?? false);
+    /** @var array<string, scalar|null> $query */
+    $query = $opts['query'] ?? [];
+    $fragment = trim((string) ($opts['fragment'] ?? ''));
+
+    $params = array_merge(['id' => $tripId], $query);
+    if ($offlineRefresh) {
+        $params['offlineRefresh'] = '1';
+    }
+
+    $href = 'trip.php?' . http_build_query($params);
+    if ($fragment !== '') {
+        $href .= '#' . ltrim($fragment, '#');
+    }
+
+    return $href;
+}
+
+/**
+ * Link to a specific itinerary item on the trip page (scroll target via #itinerary-item-{id}).
+ */
+function womgo_trip_item_itinerary_href(string $tripId, string $itemId, ?string $focusDateYmd = null): string
+{
+    $opts = ['fragment' => 'itinerary-item-' . $itemId];
+    if ($focusDateYmd !== null && $focusDateYmd !== '') {
+        $opts['query'] = ['date' => $focusDateYmd];
+    }
+
+    return womgo_trip_page_href($tripId, $opts);
+}
+
 function womgo_current_return_target(): string
 {
     if (PHP_SAPI === 'cli') {
@@ -195,7 +324,8 @@ function womgo_current_return_target(): string
         $path = 'index.php';
     }
     $file = basename($path);
-    if ($file === 'login.php'
+    if ($file === 'landing.php'
+        || $file === 'login.php'
         || $file === 'logout.php'
         || $file === 'register.php'
         || $file === 'verify-login.php'
@@ -222,14 +352,14 @@ function womgo_ensure_logged_in_user(): void
         return;
     }
     $ret = womgo_current_return_target();
-    header('Location: login.php?return=' . rawurlencode($ret), true, 303);
+    header('Location: landing.php?return=' . rawurlencode($ret), true, 303);
     exit;
 }
 
 $GLOBALS['womgo_cached_user_row'] = null;
 
 /**
- * @return array{id:string,name:string,email:string,locale:?string,created_at:string,last_login_at:?string}|null
+ * @return array{id:string,name:string,email:string,phone:string,locale:?string,created_at:string,last_login_at:?string}|null
  */
 function womgo_current_user_row(PDO $pdo): ?array
 {
@@ -241,7 +371,10 @@ function womgo_current_user_row(PDO $pdo): ?array
         return $GLOBALS['womgo_cached_user_row'];
     }
     $hasLocale = womgo_db_has_column($pdo, 'users', 'locale');
-    $cols = 'id, name, email, created_at, last_login_at' . ($hasLocale ? ', locale' : '');
+    $hasPhone = womgo_db_has_column($pdo, 'users', 'phone');
+    $cols = 'id, name, email, created_at, last_login_at'
+        . ($hasLocale ? ', locale' : '')
+        . ($hasPhone ? ', phone' : '');
     $st = $pdo->prepare('SELECT ' . $cols . ' FROM users WHERE id = ?');
     $st->execute([$uid]);
     $row = $st->fetch();
@@ -256,6 +389,7 @@ function womgo_current_user_row(PDO $pdo): ?array
         'id' => (string) $row['id'],
         'name' => (string) $row['name'],
         'email' => (string) $row['email'],
+        'phone' => $hasPhone ? (string) ($row['phone'] ?? '') : '',
         'locale' => $locale,
         'created_at' => (string) $row['created_at'],
         'last_login_at' => $row['last_login_at'] === null ? null : (string) $row['last_login_at'],

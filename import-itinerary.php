@@ -133,6 +133,13 @@ function womgo_import_normalize_entry($entry): array
 
     $location = trim((string) ($entry['location'] ?? ''));
     $notes = trim((string) ($entry['notes'] ?? ''));
+    $priceParsed = womgo_parse_item_price_input(
+        (string) ($entry['price_amount'] ?? ''),
+        (string) ($entry['price_currency'] ?? '')
+    );
+    if ($priceParsed['error'] !== '') {
+        return $fail($priceParsed['error']);
+    }
 
     return [
         'ok' => true,
@@ -149,6 +156,8 @@ function womgo_import_normalize_entry($entry): array
             'title' => $title,
             'location' => $location,
             'notes' => $notes,
+            'price_amount' => $priceParsed['amount'],
+            'price_currency' => $priceParsed['currency'],
         ],
     ];
 }
@@ -174,8 +183,9 @@ function womgo_import_insert_rows(PDO $pdo, string $tripId, array $rows): int
             continue;
         }
         $d = $row['data'];
+        $itemId = womgo_uuid_v4();
         $ins->execute([
-            womgo_uuid_v4(),
+            $itemId,
             $tripId,
             $d['date'],
             $d['end_date'],
@@ -190,6 +200,13 @@ function womgo_import_insert_rows(PDO $pdo, string $tripId, array $rows): int
             $d['notes'] === '' ? null : $d['notes'],
             $nextSort,
         ]);
+        womgo_set_trip_item_price(
+            $pdo,
+            $itemId,
+            $tripId,
+            $d['price_amount'] ?? null,
+            $d['price_currency'] ?? null
+        );
         $nextSort++;
         $count++;
     }
@@ -411,7 +428,7 @@ womgo_layout_start([
 <div class="card card-lg">
     <p><?php echo womgo_te('import.signin_needed'); ?></p>
     <div class="btn-row" style="margin-top:0.75rem">
-        <a class="btn" href="login.php?return=<?php echo womgo_h(rawurlencode($selfHref)); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
+        <a class="btn" href="landing.php?return=<?php echo womgo_h(rawurlencode($selfHref)); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
     </div>
 </div>
 <?php } elseif ($trip !== null) { ?>
@@ -430,6 +447,7 @@ womgo_layout_start([
     <?php
     $typeListHtml = '<code>' . implode('</code>, <code>', array_map('womgo_h', womgo_item_types())) . '</code>';
     $modeListHtml = '<code>' . implode('</code>, <code>', array_map('womgo_h', womgo_transport_modes())) . '</code>';
+    $currencyListHtml = '<code>' . implode('</code>, <code>', array_map('womgo_h', womgo_price_currencies())) . '</code>';
     ?>
     <div class="import-fields">
         <table class="import-table">
@@ -447,6 +465,8 @@ womgo_layout_start([
                 <tr><td><code>flight_number</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_flight_number'); ?></td></tr>
                 <tr><td><code>location</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_location'); ?></td></tr>
                 <tr><td><code>notes</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_notes'); ?></td></tr>
+                <tr><td><code>price_amount</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_te('import.desc_price_amount'); ?></td></tr>
+                <tr><td><code>price_currency</code></td><td><?php echo womgo_te('import.req_no'); ?></td><td><?php echo womgo_t('import.desc_price_currency', ['list' => $currencyListHtml]); ?></td></tr>
             </tbody>
         </table>
     </div>

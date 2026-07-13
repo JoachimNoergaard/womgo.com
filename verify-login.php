@@ -12,7 +12,7 @@ $rawToken = trim((string) ($_GET['token'] ?? $_POST['token'] ?? ''));
 function womgo_verify_login_redirect_error(string $reason): void
 {
     $safe = in_array($reason, ['expired', 'used', 'invalid', 'conflict'], true) ? $reason : 'invalid';
-    header('Location: login.php?verify_err=' . $safe, true, 303);
+    header('Location: landing.php?verify_err=' . $safe, true, 303);
     exit;
 }
 
@@ -22,13 +22,22 @@ if ($rawToken === '' || !womgo_token_valid_format($rawToken)) {
 
 $loginRow = womgo_login_token_find_valid($pdo, $rawToken);
 
+// A single-use link can be consumed by an email scanner / prefetch (or a
+// double-click) just before the human opens it. Within a short grace window,
+// re-accept the same token so the genuine click still signs the user in.
+$loginWithinGrace = false;
+if ($loginRow === null) {
+    $loginRow = womgo_login_token_find_recently_consumed($pdo, $rawToken);
+    $loginWithinGrace = $loginRow !== null;
+}
+
 if ($loginRow !== null) {
     $exists = $pdo->prepare('SELECT id FROM users WHERE id = ? LIMIT 1');
     $exists->execute([$loginRow['user_id']]);
     if ($exists->fetch() === false) {
         womgo_verify_login_redirect_error('invalid');
     }
-    if (!womgo_login_token_consume($pdo, $loginRow['id'])) {
+    if (!womgo_login_token_consume($pdo, $loginRow['id']) && !$loginWithinGrace) {
         womgo_verify_login_redirect_error('used');
     }
     $userSt = $pdo->prepare('SELECT email FROM users WHERE id = ? LIMIT 1');

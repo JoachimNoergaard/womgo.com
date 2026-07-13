@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/i18n.php';
 require_once __DIR__ . '/icons.php';
+require_once __DIR__ . '/settle-link.php';
 
 function womgo_h(string $s): string
 {
@@ -103,6 +104,8 @@ function womgo_auth_background_class(): string
  *   hideHeader?:bool,
  *   brandWordmark?:bool,
  *   brandWatermark?:bool,
+ *   guestNavMenu?:bool,
+ *   dataTripId?:string,
  *   og?:array{title?:string,description?:string,url?:string,type?:string,image?:string,site_name?:string}
  * } $opts
  */
@@ -122,8 +125,10 @@ function womgo_layout_start(array $opts = []): void
         $bodyClasses[] = 'has-brand-watermark';
     }
     $bodyClassAttr = $bodyClasses !== [] ? implode(' ', $bodyClasses) : '';
+    $dataTripId = trim((string) ($opts['dataTripId'] ?? ''));
 
     $GLOBALS['womgo_layout_brand_wordmark'] = (bool) ($opts['brandWordmark'] ?? false);
+    $GLOBALS['womgo_layout_guest_nav_menu'] = (bool) ($opts['guestNavMenu'] ?? false);
 
     header('Content-Type: text/html; charset=utf-8');
     ?><!DOCTYPE html>
@@ -145,9 +150,12 @@ function womgo_layout_start(array $opts = []): void
 ?>
 <meta name="theme-color" content="#095c58">
 <?php womgo_render_favicon_links(); ?>
-<link rel="stylesheet" href="<?php echo womgo_h(womgo_web_href('assets/style.css')); ?>">
+<link rel="stylesheet" href="<?php echo womgo_h(womgo_asset_href('assets/style.php')); ?>">
 </head>
-<body<?php echo $bodyClassAttr !== '' ? ' class="' . womgo_h($bodyClassAttr) . '"' : ''; ?>>
+<body<?php
+    echo $bodyClassAttr !== '' ? ' class="' . womgo_h($bodyClassAttr) . '"' : '';
+    echo $dataTripId !== '' ? ' data-trip-id="' . womgo_h($dataTripId) . '"' : '';
+?>>
 <?php if (!$hideHeader) {
     womgo_render_header();
 } ?>
@@ -163,14 +171,11 @@ function womgo_layout_end(array $opts = []): void
     $scripts = $opts['scripts'] ?? [];
     foreach ($scripts as $src) {
         if ($src !== '') {
-            $v = '';
-            $path = dirname(__DIR__) . '/' . ltrim($src, '/');
-            if (is_file($path)) {
-                $v = '?v=' . (string) filemtime($path);
-            }
-            echo '<script src="' . womgo_h(womgo_web_href($src . $v)) . '" defer></script>' . "\n";
+            echo '<script src="' . womgo_h(womgo_asset_href($src)) . '" defer></script>' . "\n";
         }
     }
+    echo '<script src="' . womgo_h(womgo_asset_href('assets/offline-sw-register.js'))
+        . '" defer data-sw-url="' . womgo_h(womgo_web_href('sw.js')) . '"></script>' . "\n";
     ?>
 </main>
 <footer class="site-footer">
@@ -192,8 +197,10 @@ function womgo_language_trigger_html(string $variant = 'menu'): string
 {
     $current = womgo_locale();
     $name = womgo_supported_locales()[$current] ?? womgo_t('nav.language');
+    $currency = womgo_resolve_display_currency();
+    $currencyLabel = womgo_display_currency_short_label($currency, $current);
     $ariaLabel = womgo_h(womgo_t('nav.language'));
-    $content = '<span class="site-nav-lang-flag" aria-hidden="true">' . womgo_h(womgo_locale_flag($current)) . '</span> ' . womgo_h($name);
+    $content = womgo_h($name) . ' <span class="site-nav-lang-sep" aria-hidden="true">|</span> ' . womgo_h($currencyLabel);
 
     if ($variant === 'menu') {
         return '<button type="button" class="site-nav-menu-lang" role="menuitem" aria-label="' . $ariaLabel . '" data-lang-open>' . $content . '</button>';
@@ -203,16 +210,16 @@ function womgo_language_trigger_html(string $variant = 'menu'): string
 }
 
 /**
- * Modal dialog listing the supported languages, with the active one checked.
+ * Modal dialog with language and display-currency dropdowns.
  */
 function womgo_language_dialog_html(): string
 {
     $current = womgo_locale();
+    $currentCurrency = womgo_resolve_display_currency();
     $title = womgo_h(womgo_t('nav.language'));
+    $languageLabel = womgo_h(womgo_t('nav.language'));
+    $currencyLabel = womgo_h(womgo_t('nav.display_currency'));
     $close = womgo_h(womgo_t('common.close'));
-    $check = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"'
-        . ' stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-        . '<path d="M20 6 9 17l-5-5"/></svg>';
 
     $html = '<dialog class="lang-dialog" id="langDialog" aria-labelledby="langDialogTitle">'
         . '<div class="lang-dialog__inner">'
@@ -220,20 +227,22 @@ function womgo_language_dialog_html(): string
         . '<h2 id="langDialogTitle" class="lang-dialog__title">' . $title . '</h2>'
         . '<button type="button" class="lang-dialog__close" id="langDialogClose" aria-label="' . $close . '">&times;</button>'
         . '</div>'
-        . '<ul class="lang-dialog__list">';
+        . '<div class="lang-dialog__field">'
+        . '<label class="lang-dialog__field-label" for="langDialogLocale">' . $languageLabel . '</label>'
+        . '<select id="langDialogLocale" class="lang-dialog__field-select">';
     foreach (womgo_supported_locales() as $code => $label) {
-        $isActive = $code === $current;
-        $html .= '<li><a class="lang-option' . ($isActive ? ' is-active' : '') . '"'
-            . ' href="' . womgo_h(womgo_web_href(womgo_locale_switch_url($code))) . '"'
-            . ' lang="' . womgo_h($code) . '" hreflang="' . womgo_h($code) . '"'
-            . ($isActive ? ' aria-current="true"' : '')
-            . '>'
-            . '<span class="lang-option__flag" aria-hidden="true">' . womgo_h(womgo_locale_flag($code)) . '</span>'
-            . '<span class="lang-option__label">' . womgo_h($label) . '</span>'
-            . '<span class="lang-option__check" aria-hidden="true">' . ($isActive ? $check : '') . '</span>'
-            . '</a></li>';
+        $selected = $code === $current ? ' selected' : '';
+        $html .= '<option value="' . womgo_h($code) . '"' . $selected . '>' . womgo_h($label) . '</option>';
     }
-    $html .= '</ul></div></dialog>';
+    $html .= '</select></div>'
+        . '<div class="lang-dialog__field lang-dialog__field--sep">'
+        . '<label class="lang-dialog__field-label" for="langDialogCurrency">' . $currencyLabel . '</label>'
+        . '<select id="langDialogCurrency" class="lang-dialog__field-select">';
+    foreach (womgo_display_currency_codes() as $code) {
+        $selected = $code === $currentCurrency ? ' selected' : '';
+        $html .= '<option value="' . womgo_h($code) . '"' . $selected . '>' . womgo_h($code) . '</option>';
+    }
+    $html .= '</select></div></div></dialog>';
 
     return $html;
 }
@@ -286,9 +295,46 @@ function womgo_render_header(): void
         <nav class="site-nav">
         <?php if ($loggedIn) { ?>
             <a class="site-nav-desktop-link" href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>"><?php echo womgo_te('nav.packing_lists'); ?></a>
-            <button type="button" class="site-nav-user" id="siteUserNameBtn"
-                aria-haspopup="dialog" aria-controls="siteUserMenuDialog"
-                title="<?php echo womgo_te('nav.account'); ?>"><?php echo womgo_h($firstName); ?></button>
+            <a class="site-nav-desktop-link" href="<?php echo womgo_h(womgo_web_href('currency-calculator.php')); ?>"><?php echo womgo_te('nav.currency_calculator'); ?></a>
+            <a class="site-nav-user" id="siteUserNameBtn" href="<?php echo womgo_h(womgo_web_href('account.php')); ?>"
+                title="<?php echo womgo_te('nav.account'); ?>"><?php echo womgo_h($firstName); ?></a>
+            <?php
+            $womgoNavPage = basename((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+            $navMenuCurrencyOnly = $womgoNavPage === 'trip.php';
+            // Pages that show no options menu at all.
+            $navMenuHiddenPages = ['trip-edit.php', 'currency-calculator.php', 'packing-lists.php', 'packing-list.php', 'about.php'];
+            if (!in_array($womgoNavPage, $navMenuHiddenPages, true)) { ?>
+            <div class="site-nav-menu-wrap<?php echo $navMenuCurrencyOnly ? ' site-nav-menu-wrap--mobile-only' : ''; ?>">
+                <button type="button" class="site-nav-user-btn" id="siteNavMenuBtn"
+                    aria-haspopup="menu" aria-controls="siteNavMenu" aria-expanded="false"
+                    aria-label="<?php echo womgo_te('nav.menu'); ?>" title="<?php echo womgo_te('nav.menu'); ?>">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12h18"/><path d="M3 6h18"/><path d="M3 18h18"/>
+                    </svg>
+                </button>
+                <nav class="site-nav-menu" id="siteNavMenu" role="menu" hidden>
+                    <?php if (!$navMenuCurrencyOnly) { ?>
+                    <a class="site-nav-menu__mobile" role="menuitem" href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>"><?php echo womgo_te('nav.packing_lists'); ?></a>
+                    <?php } ?>
+                    <a class="site-nav-menu__mobile" role="menuitem" href="<?php echo womgo_h(womgo_web_href('currency-calculator.php')); ?>"><?php echo womgo_te('nav.currency_calculator'); ?></a>
+                    <?php if (!$navMenuCurrencyOnly) {
+                        $settleHref = womgo_settle_available()
+                            ? womgo_settle_signed_in_url(womgo_settle_base_url() . '/index.php', $userEmail !== '' ? $userEmail : null)
+                            : womgo_web_href('settle/womgo-sso.php');
+                        ?>
+                    <a role="menuitem" href="<?php echo womgo_h($settleHref); ?>" target="_blank" rel="noopener noreferrer" data-external-link="1"><?php echo womgo_te('nav.settle'); ?></a>
+                    <a role="menuitem" href="<?php echo womgo_h(womgo_web_href('about.php')); ?>"><?php echo womgo_te('nav.about'); ?></a>
+                    <?php echo womgo_language_trigger_html('menu'); ?>
+                    <?php } ?>
+                </nav>
+            </div>
+            <?php } ?>
+        <?php } else {
+            $signInReturn = womgo_current_return_target();
+            $guestNavMenu = !empty($GLOBALS['womgo_layout_guest_nav_menu']);
+            if ($guestNavMenu) { ?>
+            <a href="<?php echo womgo_h(womgo_web_href('landing.php?return=' . rawurlencode($signInReturn))); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
             <div class="site-nav-menu-wrap">
                 <button type="button" class="site-nav-user-btn" id="siteNavMenuBtn"
                     aria-haspopup="menu" aria-controls="siteNavMenu" aria-expanded="false"
@@ -299,19 +345,20 @@ function womgo_render_header(): void
                     </svg>
                 </button>
                 <nav class="site-nav-menu" id="siteNavMenu" role="menu" hidden>
-                    <a class="site-nav-menu__mobile" role="menuitem" href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>"><?php echo womgo_te('nav.packing_lists'); ?></a>
                     <a role="menuitem" href="<?php echo womgo_h(womgo_web_href('about.php')); ?>"><?php echo womgo_te('nav.about'); ?></a>
+                    <a role="menuitem" href="<?php echo womgo_h(womgo_web_href('currency-calculator.php')); ?>"><?php echo womgo_te('nav.currency_calculator'); ?></a>
+                    <a role="menuitem" href="<?php echo womgo_h(womgo_web_href('register.php?return=' . rawurlencode($signInReturn))); ?>"><?php echo womgo_te('nav.create_account'); ?></a>
                     <?php echo womgo_language_trigger_html('menu'); ?>
                 </nav>
             </div>
-        <?php } else {
-            $signInReturn = womgo_current_return_target();
-            ?>
+            <?php } else { ?>
             <a href="<?php echo womgo_h(womgo_web_href('about.php')); ?>"><?php echo womgo_te('nav.about'); ?></a>
             <a href="<?php echo womgo_h(womgo_web_href('packing-lists.php')); ?>"><?php echo womgo_te('nav.packing_lists'); ?></a>
-            <a href="<?php echo womgo_h(womgo_web_href('login.php?return=' . rawurlencode($signInReturn))); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
+            <a href="<?php echo womgo_h(womgo_web_href('currency-calculator.php')); ?>"><?php echo womgo_te('nav.currency_calculator'); ?></a>
+            <a href="<?php echo womgo_h(womgo_web_href('landing.php?return=' . rawurlencode($signInReturn))); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
             <a href="<?php echo womgo_h(womgo_web_href('register.php')); ?>"><?php echo womgo_te('nav.create_account'); ?></a>
             <?php echo womgo_language_trigger_html('link'); ?>
+            <?php } ?>
         <?php } ?>
         </nav>
     </div>
@@ -339,67 +386,60 @@ function womgo_render_header(): void
     if (closeBtn) { closeBtn.addEventListener('click', closeDlg); }
     dlg.addEventListener('click', function (e) { if (e.target === dlg) { closeDlg(); } });
     dlg.addEventListener('cancel', function (e) { e.preventDefault(); closeDlg(); });
-})();
-</script>
-<?php
-    if ($loggedIn) {
-        ?>
-<dialog class="site-user-dialog" id="siteUserMenuDialog" aria-labelledby="siteUserMenuTitle">
-    <div class="site-user-dialog__inner">
-        <h2 id="siteUserMenuTitle" class="site-user-dialog__title"><?php echo womgo_h($userName); ?></h2>
-        <?php if ($userEmail !== '' && $userEmail !== $userName) { ?>
-        <p class="site-user-dialog__email"><?php echo womgo_h($userEmail); ?></p>
-        <?php } ?>
-        <div class="site-user-dialog__actions">
-            <a class="btn block" href="<?php echo womgo_h(womgo_web_href('logout.php')); ?>"><?php echo womgo_te('account.sign_out'); ?></a>
-            <button type="button" class="btn secondary block" id="siteUserMenuClose"><?php echo womgo_te('common.close'); ?></button>
-        </div>
-    </div>
-</dialog>
-<script>
-(function () {
-    // Account dialog (Sign out) opened by clicking the user's name.
-    var nameBtn = document.getElementById('siteUserNameBtn');
-    var dlg = document.getElementById('siteUserMenuDialog');
-    var closeBtn = document.getElementById('siteUserMenuClose');
-    if (nameBtn && dlg) {
-        nameBtn.addEventListener('click', function () { dlg.showModal(); });
-        if (closeBtn) { closeBtn.addEventListener('click', function () { dlg.close(); }); }
-        dlg.addEventListener('click', function (e) { if (e.target === dlg) { dlg.close(); } });
-        dlg.addEventListener('cancel', function (e) { e.preventDefault(); dlg.close(); });
+    var langSelect = document.getElementById('langDialogLocale');
+    if (langSelect) {
+        langSelect.addEventListener('change', function () {
+            var code = langSelect.value;
+            if (!code) { return; }
+            var url = new URL(window.location.href);
+            url.searchParams.set('lang', code);
+            window.location.assign(url.toString());
+        });
     }
-
-    // Dropdown menu (Packing lists, About) anchored next to the menu icon.
-    var menuBtn = document.getElementById('siteNavMenuBtn');
-    var menu = document.getElementById('siteNavMenu');
-    if (menuBtn && menu) {
-        var openMenu = function () {
-            menu.hidden = false;
-            menuBtn.setAttribute('aria-expanded', 'true');
-            document.addEventListener('click', onDocClick, true);
-            document.addEventListener('keydown', onKey);
-        };
-        var closeMenu = function () {
-            menu.hidden = true;
-            menuBtn.setAttribute('aria-expanded', 'false');
-            document.removeEventListener('click', onDocClick, true);
-            document.removeEventListener('keydown', onKey);
-        };
-        var onDocClick = function (e) {
-            if (!menu.contains(e.target) && e.target !== menuBtn && !menuBtn.contains(e.target)) {
-                closeMenu();
-            }
-        };
-        var onKey = function (e) { if (e.key === 'Escape') { closeMenu(); } };
-        menuBtn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            if (menu.hidden) { openMenu(); } else { closeMenu(); }
+    var currencySelect = document.getElementById('langDialogCurrency');
+    if (currencySelect) {
+        currencySelect.addEventListener('change', function () {
+            var code = currencySelect.value;
+            if (!code) { return; }
+            var url = new URL(window.location.href);
+            url.searchParams.set('currency', code);
+            window.location.assign(url.toString());
         });
     }
 })();
 </script>
-<?php
+<script>
+(function () {
+    var menuBtn = document.getElementById('siteNavMenuBtn');
+    var menu = document.getElementById('siteNavMenu');
+    if (!menuBtn || !menu) {
+        return;
     }
+    var openMenu = function () {
+        menu.hidden = false;
+        menuBtn.setAttribute('aria-expanded', 'true');
+        document.addEventListener('click', onDocClick, true);
+        document.addEventListener('keydown', onKey);
+    };
+    var closeMenu = function () {
+        menu.hidden = true;
+        menuBtn.setAttribute('aria-expanded', 'false');
+        document.removeEventListener('click', onDocClick, true);
+        document.removeEventListener('keydown', onKey);
+    };
+    var onDocClick = function (e) {
+        if (!menu.contains(e.target) && e.target !== menuBtn && !menuBtn.contains(e.target)) {
+            closeMenu();
+        }
+    };
+    var onKey = function (e) { if (e.key === 'Escape') { closeMenu(); } };
+    menuBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (menu.hidden) { openMenu(); } else { closeMenu(); }
+    });
+})();
+</script>
+<?php
 }
 
 function womgo_flash(string $type, string $message): void
@@ -573,6 +613,41 @@ function womgo_trip_date_range_label(?string $start, ?string $end): string
     return $s . ' → ' . $e;
 }
 
+/** Inclusive calendar days from start through end (both dates count). */
+function womgo_trip_duration_days(?string $start, ?string $end): ?int
+{
+    if ($start === null || $start === '' || $start === '0000-00-00') {
+        return null;
+    }
+    if ($end === null || $end === '' || $end === '0000-00-00') {
+        return null;
+    }
+    try {
+        $s = new DateTimeImmutable($start);
+        $e = new DateTimeImmutable($end);
+        if ($e < $s) {
+            return null;
+        }
+
+        return (int) $s->diff($e)->days + 1;
+    } catch (Throwable) {
+        return null;
+    }
+}
+
+function womgo_trip_duration_label(?string $start, ?string $end): ?string
+{
+    $days = womgo_trip_duration_days($start, $end);
+    if ($days === null) {
+        return null;
+    }
+    if ($days === 1) {
+        return womgo_t('trip.duration_one');
+    }
+
+    return womgo_t('trip.duration_many', ['n' => $days]);
+}
+
 /**
  * Open Graph / Twitter Card tags for a shared trip page.
  *
@@ -631,11 +706,7 @@ function womgo_trip_open_graph_meta(array $trip): array
  */
 function womgo_default_og_image_url(): string
 {
-    if (!function_exists('womgo_public_base_url')) {
-        require_once __DIR__ . '/auth.php';
-    }
-
-    return womgo_public_base_url() . '/assets/icons/android-chrome-512x512.png';
+    return womgo_asset_url('assets/icons/android-chrome-512x512.png');
 }
 
 /**
@@ -691,6 +762,19 @@ function womgo_google_maps_url(string $location): string
     }
 
     return 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($q);
+}
+
+/**
+ * Google web search URL for a free-text query (e.g. an itinerary item name).
+ */
+function womgo_google_search_url(string $query): string
+{
+    $q = trim($query);
+    if ($q === '') {
+        return '';
+    }
+
+    return 'https://www.google.com/search?q=' . rawurlencode($q);
 }
 
 /**
@@ -754,8 +838,9 @@ function womgo_transport_mode_icon_svg(string $mode): string
         'flight' => womgo_icon_svg('plane'),
         'ferry' => womgo_icon_svg('sailboat'),
         'train' => womgo_icon_svg('train-front'),
+        'bus' => womgo_icon_svg('bus'),
         'bicycle' => womgo_icon_svg('bike'),
-        'other' => womgo_icon_svg('bus'),
+        'other' => womgo_icon_svg('circle'),
         'own_car', 'rented_car', 'taxi' => womgo_icon_svg('car'),
         default => womgo_icon_svg('car'),
     };
@@ -801,14 +886,15 @@ function womgo_transport_mode_display(string $mode): ?array
     }
 
     return match ($mode) {
-        'own_car' => ['label' => 'Own car'],
-        'rented_car' => ['label' => 'Rented car'],
-        'taxi' => ['label' => 'Taxi'],
-        'flight' => ['label' => 'Flight'],
-        'ferry' => ['label' => 'Ferry'],
-        'train' => ['label' => 'Train'],
-        'bicycle' => ['label' => 'Bicycle'],
-        'other' => ['label' => 'Other transport'],
+        'own_car' => ['label' => womgo_t('itemedit.mode_own_car')],
+        'rented_car' => ['label' => womgo_t('itemedit.mode_rented_car')],
+        'taxi' => ['label' => womgo_t('itemedit.mode_taxi')],
+        'flight' => ['label' => womgo_t('itemedit.mode_flight')],
+        'ferry' => ['label' => womgo_t('itemedit.mode_ferry')],
+        'train' => ['label' => womgo_t('itemedit.mode_train')],
+        'bus' => ['label' => womgo_t('itemedit.mode_bus')],
+        'bicycle' => ['label' => womgo_t('itemedit.mode_bicycle')],
+        'other' => ['label' => womgo_t('itemedit.mode_other')],
         default => null,
     };
 }
@@ -854,7 +940,7 @@ function womgo_trip_com_flight_status_url(string $flightNumber): string
         return '';
     }
 
-    return 'https://www.flightradar24.com/data/flights/' . strtolower($norm) . '/'; 
+    return 'https://www.flightaware.com/';
 }
 
 function womgo_google_wallet_app_url(): string

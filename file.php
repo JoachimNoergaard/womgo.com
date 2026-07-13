@@ -22,7 +22,21 @@ function womgo_file_send(string $absPath, string $filename, ?string $mime, bool 
     }
     $mimeFinal = $mime ?: 'application/octet-stream';
     header('X-Content-Type-Options: nosniff');
-    header('Cache-Control: ' . ($forceDownload ? 'private' : 'public') . ', max-age=3600');
+    $mtime = filemtime($absPath);
+    $etag = $mtime !== false && is_int($size)
+        ? '"' . dechex($size) . '-' . dechex($mtime) . '"'
+        : null;
+    if ($etag !== null) {
+        header('ETag: ' . $etag);
+        header('Cache-Control: ' . ($forceDownload ? 'private' : 'public') . ', max-age=3600, must-revalidate');
+        $ifNoneMatch = isset($_SERVER['HTTP_IF_NONE_MATCH']) ? trim((string) $_SERVER['HTTP_IF_NONE_MATCH']) : '';
+        if ($ifNoneMatch === $etag) {
+            http_response_code(304);
+            exit;
+        }
+    } else {
+        header('Cache-Control: ' . ($forceDownload ? 'private' : 'public') . ', max-age=3600');
+    }
     header('Content-Type: ' . $mimeFinal);
     $disp = $forceDownload ? 'attachment' : 'inline';
     $safeName = str_replace(["\r", "\n", '"'], [' ', ' ', "'"], $filename);
@@ -57,8 +71,8 @@ if ($kind === 'trip_image') {
 }
 
 if ($kind === 'trip_attachment') {
-    $attId = (int) ($_GET['id'] ?? 0);
-    if ($attId <= 0) {
+    $attId = womgo_parse_uuid_param($_GET['id'] ?? '');
+    if ($attId === null) {
         http_response_code(404);
         exit;
     }
@@ -75,8 +89,8 @@ if ($kind === 'trip_attachment') {
 }
 
 if ($kind === 'item_attachment') {
-    $attId = (int) ($_GET['id'] ?? 0);
-    if ($attId <= 0) {
+    $attId = womgo_parse_uuid_param($_GET['id'] ?? '');
+    if ($attId === null) {
         http_response_code(404);
         exit;
     }

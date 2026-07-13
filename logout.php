@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/includes/init.php';
+require_once __DIR__ . '/includes/auth.php';
 
 $pdo = womgo_pdo();
 womgo_remember_device_revoke_from_cookie($pdo);
@@ -14,5 +15,6 @@ if (session_status() === PHP_SESSION_ACTIVE) {
     session_destroy();
 }
 
-header('Location: login.php', true, 303);
+$landingUrl = womgo_public_base_url() . '/' . ltrim(womgo_web_href('landing.php?signed_out=1'), '/');
+header('Location: ' . $landingUrl, true, 303);
 exit;

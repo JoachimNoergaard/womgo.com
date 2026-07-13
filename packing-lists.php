@@ -9,7 +9,7 @@ require_once __DIR__ . '/includes/packing.php';
 $pdo = womgo_pdo();
 $user = womgo_current_user_row($pdo);
 if ($user === null) {
-    header('Location: login.php?return=' . rawurlencode('packing-lists.php'), true, 303);
+    header('Location: landing.php?return=' . rawurlencode('packing-lists.php'), true, 303);
     exit;
 }
 

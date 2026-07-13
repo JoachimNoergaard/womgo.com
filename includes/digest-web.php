@@ -53,6 +53,6 @@ function womgo_digest_web_authorize(): void
     }
 
     $ret = womgo_current_return_target();
-    header('Location: login.php?return=' . rawurlencode($ret), true, 303);
+    header('Location: landing.php?return=' . rawurlencode($ret), true, 303);
     exit;
 }

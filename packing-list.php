@@ -15,7 +15,7 @@ $listId = womgo_parse_uuid_param($_GET['id'] ?? '');
 $list = $listId !== null ? womgo_get_packing_list($pdo, $listId) : null;
 
 if ($list === null) {
-    header('Location: ' . ($user === null ? 'login.php' : 'packing-lists.php'), true, 303);
+    header('Location: ' . ($user === null ? 'landing.php' : 'packing-lists.php'), true, 303);
     exit;
 }
 
@@ -439,6 +439,11 @@ womgo_layout_start([
         var sectionEl = sectionElById(sid);
         var countEl = sectionEl ? sectionEl.querySelector('.packing-section__count') : null;
         if (countEl) { countEl.textContent = done + '/' + total; }
+        // When all items in the section are checked off, move the whole section
+        // (header included) down next to the "Checked off" block.
+        if (sectionEl) {
+            sectionEl.classList.toggle('packing-section--done', total > 0 && done === total);
+        }
     }
 
     // Move an item into the shared "Checked off" section, or back to its section.
@@ -469,6 +474,56 @@ womgo_layout_start([
         resetBtn.disabled = !anyChecked;
     }
 
+    // --- Celebration when the entire list is packed --------------------------
+    function isWholeListPacked() {
+        var boxes = document.querySelectorAll('.packing-item-check');
+        if (boxes.length === 0) { return false; }
+        for (var i = 0; i < boxes.length; i++) {
+            if (!boxes[i].checked) { return false; }
+        }
+        return true;
+    }
+
+    var celebrateText = <?php echo json_encode(womgo_t('packing.celebrate'), JSON_UNESCAPED_UNICODE); ?>;
+    var celebrateEmojis = ['\uD83C\uDF89', '\uD83C\uDF8A', '\u2728', '\uD83E\uDD73', '\uD83E\uDDF3', '\uD83D\uDC4F', '\u2B50'];
+
+    function launchConfetti() {
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduce) { return; }
+        var layer = document.createElement('div');
+        layer.className = 'packing-confetti-layer';
+        var count = 42;
+        for (var i = 0; i < count; i++) {
+            var piece = document.createElement('span');
+            piece.className = 'packing-confetti';
+            piece.textContent = celebrateEmojis[Math.floor(Math.random() * celebrateEmojis.length)];
+            piece.style.left = (Math.random() * 100) + 'vw';
+            piece.style.fontSize = (1 + Math.random() * 1.6).toFixed(2) + 'rem';
+            piece.style.animationDuration = (2 + Math.random() * 1.8).toFixed(2) + 's';
+            piece.style.animationDelay = (Math.random() * 0.6).toFixed(2) + 's';
+            layer.appendChild(piece);
+        }
+        document.body.appendChild(layer);
+        setTimeout(function () { layer.remove(); }, 4800);
+    }
+
+    function celebrate() {
+        launchConfetti();
+        var banner = document.createElement('div');
+        banner.className = 'packing-celebrate-banner';
+        banner.setAttribute('role', 'status');
+        banner.textContent = '\uD83C\uDF89 ' + celebrateText;
+        document.body.appendChild(banner);
+       // setTimeout(function () { banner.remove(); }, 5450);
+    }
+
+    var wholeListPacked = false;
+    function maybeCelebrate() {
+        var packed = isWholeListPacked();
+        if (packed && !wholeListPacked) { celebrate(); }
+        wholeListPacked = packed;
+    }
+
     document.querySelectorAll('.packing-section-check').forEach(function (box) {
         box.addEventListener('change', function () {
             var sid = box.getAttribute('data-section-id');
@@ -483,8 +538,9 @@ womgo_layout_start([
             setSectionVisual(sectionEl, checked);
             updateSectionCount(sid);
             refreshResetState();
+            maybeCelebrate();
             postToggle('section', sid, checked).then(function (res) {
-                if (!res.ok) { box.checked = !checked; refreshResetState(); }
+                if (!res.ok) { box.checked = !checked; refreshResetState(); maybeCelebrate(); }
             });
         });
     });
@@ -498,6 +554,7 @@ womgo_layout_start([
             moveItem(itemEl, checked, sid);
             updateSectionCount(sid);
             refreshResetState();
+            maybeCelebrate();
             postToggle('item', box.getAttribute('data-item-id'), checked).then(function (res) {
                 if (!res.ok) {
                     box.checked = !checked;
@@ -505,6 +562,7 @@ womgo_layout_start([
                     moveItem(itemEl, !checked, sid);
                     updateSectionCount(sid);
                     refreshResetState();
+                    maybeCelebrate();
                     return;
                 }
                 var sectionEl = sectionElById(sid);
@@ -514,6 +572,16 @@ womgo_layout_start([
             });
         });
     });
+
+    // Reflect the initial checked state on load (positions fully-checked
+    // sections next to the "Checked off" block and sets the reset button state).
+    document.querySelectorAll('.packing-section[data-section-id]').forEach(function (sec) {
+        updateSectionCount(sec.getAttribute('data-section-id'));
+    });
+    refreshResetState();
+    // Seed the "already packed" flag so we only celebrate on the transition to
+    // fully packed, not on every page load of an already-complete list.
+    wholeListPacked = isWholeListPacked();
 
     // --- Drag to reorder items within a section ------------------------------
     function persistOrder(listEl) {

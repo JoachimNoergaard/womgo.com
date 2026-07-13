@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#095c58">
+    <title>womgo — offline</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --primary: #095c58;
+            --primary-strong: #064a47;
+            --secondary: #fea82b;
+            --text: #0f172a;
+            --muted: #5c6b6a;
+            --surface: #ffffff;
+            --border: #d6e4e3;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: #f6f9f9;
+            color: var(--text);
+        }
+        .wrap {
+            max-width: 36rem;
+            margin: 0 auto;
+            padding: 0 1rem;
+        }
+        .topbar {
+            background: linear-gradient(180deg, var(--primary) 0%, var(--primary-strong) 100%);
+        }
+        .topbar .wrap {
+            padding-top: 1.5rem;
+            padding-bottom: 1.5rem;
+        }
+        .main {
+            padding-top: 1.5rem;
+            padding-bottom: 2rem;
+        }
+        .brand {
+            margin: 0;
+            color: #fff;
+            font-size: 1.5rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 1rem;
+            padding: 1.25rem;
+            box-shadow: 0 6px 18px rgba(9, 92, 88, 0.08);
+        }
+        .lead {
+            margin: 0 0 1rem;
+            color: var(--muted);
+            line-height: 1.45;
+        }
+        .trip-list {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: grid;
+            gap: 0.65rem;
+        }
+        .trip-list a {
+            display: block;
+            padding: 0.85rem 1rem;
+            border: 1px solid var(--border);
+            border-radius: 0.75rem;
+            background: #fff;
+            color: var(--text);
+            text-decoration: none;
+            font-weight: 600;
+        }
+        .trip-list a:hover,
+        .trip-list a:focus-visible {
+            border-color: var(--secondary);
+            outline: none;
+            box-shadow: 0 0 0 2px rgba(254, 168, 43, 0.35);
+        }
+        .trip-meta {
+            display: block;
+            margin-top: 0.25rem;
+            font-size: 0.82rem;
+            font-weight: 400;
+            color: var(--muted);
+        }
+        .empty {
+            margin: 0;
+        }
+        .empty-title {
+            margin: 0 0 0.5rem;
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--text);
+        }
+        .empty-text {
+            margin: 0;
+            color: var(--muted);
+            line-height: 1.5;
+        }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="wrap">
+            <h1 class="brand">womgo</h1>
+        </div>
+    </header>
+    <main class="wrap main">
+        <div class="card" id="offlineStartCard" hidden>
+            <p class="lead" id="offlineStartLead">Loading offline version…</p>
+            <ul class="trip-list" id="offlineStartList" hidden></ul>
+        </div>
+        <div class="empty" id="offlineStartEmpty" hidden>
+            <h2 class="empty-title">No offline trips saved</h2>
+            <p class="empty-text">Next time you're online, tap “Make available offline” on a trip to mark it for offline availability.</p>
+        </div>
+    </main>
+    <script>
+    (function () {
+        'use strict';
+
+        var prefix = 'womgo-offline-trip-';
+        var indexKey = 'womgo-offline-index';
+        var listEl = document.getElementById('offlineStartList');
+        var emptyEl = document.getElementById('offlineStartEmpty');
+        var leadEl = document.getElementById('offlineStartLead');
+        var cardEl = document.getElementById('offlineStartCard');
+        var trips = [];
+
+        var cardTimer = setTimeout(function () {
+            cardEl.hidden = false;
+        }, 1000);
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js').catch(function () {
+                // ignore
+            });
+        }
+
+        function formatWhen(ts) {
+            try {
+                return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(ts));
+            } catch (e) {
+                return new Date(ts).toLocaleString();
+            }
+        }
+
+        function resolveTripUrl(tripId, data) {
+            if (data && data.pageUrl) {
+                return data.pageUrl;
+            }
+            var urls = (data && data.urls) || [];
+            var i;
+            for (i = 0; i < urls.length; i += 1) {
+                if (urls[i].indexOf('trip.php') !== -1) {
+                    return urls[i];
+                }
+            }
+            return new URL('trip.php?id=' + encodeURIComponent(tripId), window.location.href).href;
+        }
+
+        function loadTripsFromIndex() {
+            try {
+                var raw = localStorage.getItem(indexKey);
+                if (!raw) {
+                    return false;
+                }
+                var index = JSON.parse(raw);
+                if (!Array.isArray(index)) {
+                    return false;
+                }
+                index.forEach(function (entry) {
+                    if (!entry || !entry.id) {
+                        return;
+                    }
+                    trips.push({
+                        id: String(entry.id),
+                        name: entry.name || 'Trip',
+                        url: entry.pageUrl || resolveTripUrl(entry.id, readTripRecord(entry.id)),
+                        savedAt: typeof entry.savedAt === 'number' ? entry.savedAt : 0,
+                    });
+                });
+                return trips.length > 0;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function readTripRecord(tripId) {
+            try {
+                var raw = localStorage.getItem(prefix + tripId);
+                return raw ? JSON.parse(raw) : null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function loadTripsFromStorage() {
+            try {
+                var i;
+                for (i = 0; i < localStorage.length; i += 1) {
+                    var key = localStorage.key(i);
+                    if (!key || key.indexOf(prefix) !== 0) {
+                        continue;
+                    }
+                    var tripId = key.slice(prefix.length);
+                    var data = readTripRecord(tripId);
+                    if (!data || typeof data !== 'object') {
+                        continue;
+                    }
+                    trips.push({
+                        id: String(tripId),
+                        name: data.name || 'Trip',
+                        url: resolveTripUrl(tripId, data),
+                        savedAt: typeof data.savedAt === 'number' ? data.savedAt : 0,
+                    });
+                }
+            } catch (e) {
+                // ignore
+            }
+        }
+
+        if (!loadTripsFromIndex()) {
+            loadTripsFromStorage();
+        }
+
+        trips.sort(function (a, b) {
+            return b.savedAt - a.savedAt;
+        });
+
+        var lastView = null;
+        try {
+            lastView = localStorage.getItem('womgo-last-view');
+        } catch (e) {
+            lastView = null;
+        }
+
+        function lastViewTripId() {
+            if (!lastView || lastView.indexOf('trip.php') === -1) {
+                return null;
+            }
+            try {
+                return new URL(lastView, window.location.href).searchParams.get('id');
+            } catch (err) {
+                return null;
+            }
+        }
+
+        // Online: resume exactly where the user left off (last trip or landing).
+        if (navigator.onLine) {
+            window.location.replace(lastView || 'landing.php');
+            return;
+        }
+
+        if (trips.length === 0) {
+            clearTimeout(cardTimer);
+            cardEl.hidden = true;
+            emptyEl.hidden = false;
+            return;
+        }
+
+        // Offline: if the last trip the user viewed is saved, open it directly.
+        var lastTripId = lastViewTripId();
+        if (lastTripId) {
+            var i;
+            for (i = 0; i < trips.length; i += 1) {
+                if (trips[i].id === lastTripId) {
+                    window.location.replace(trips[i].url);
+                    return;
+                }
+            }
+        }
+
+        // If the user was last on the trips list, show the list even for a
+        // single saved trip; otherwise open the only saved trip directly.
+        var lastWasList = !!lastView && !lastTripId;
+        if (!lastWasList && trips.length === 1) {
+            window.location.replace(trips[0].url);
+            return;
+        }
+
+        leadEl.textContent = 'Choose a trip saved for offline viewing.';
+        listEl.hidden = false;
+        trips.forEach(function (trip) {
+            var li = document.createElement('li');
+            var a = document.createElement('a');
+            a.href = trip.url;
+            a.textContent = trip.name;
+            var meta = document.createElement('span');
+            meta.className = 'trip-meta';
+            meta.textContent = trip.savedAt ? ('Saved ' + formatWhen(trip.savedAt)) : '';
+            a.appendChild(meta);
+            li.appendChild(a);
+            listEl.appendChild(li);
+        });
+    })();
+    </script>
+</body>
+</html>

@@ -81,6 +81,72 @@ function womgo_get_trip(PDO $pdo, string $tripId): ?array
     ];
 }
 
+/**
+ * Fingerprint of trip content for offline cache invalidation (edits by any user).
+ */
+function womgo_trip_offline_revision(PDO $pdo, string $tripId): string
+{
+    $st = $pdo->prepare(
+        'SELECT
+            t.updated_at AS trip_updated,
+            COALESCE(t.image_path, \'\') AS trip_image,
+            (SELECT COUNT(*) FROM trip_items WHERE trip_id = t.id) AS item_count,
+            (SELECT COALESCE(MAX(updated_at), \'1970-01-01 00:00:00\') FROM trip_items WHERE trip_id = t.id) AS items_updated,
+            (SELECT COALESCE(GROUP_CONCAT(CONCAT(ti.id, \':\', ti.updated_at, \':\', ti.sort_order) ORDER BY ti.id SEPARATOR \'|\'), \'\')
+                FROM trip_items ti WHERE ti.trip_id = t.id) AS items_sig,
+            (SELECT COUNT(*) FROM item_attachments ia INNER JOIN trip_items ti ON ti.id = ia.item_id WHERE ti.trip_id = t.id) AS item_att_count,
+            (SELECT COALESCE(MAX(ia.created_at), \'1970-01-01 00:00:00\') FROM item_attachments ia INNER JOIN trip_items ti ON ti.id = ia.item_id WHERE ti.trip_id = t.id) AS item_att_created,
+            (SELECT COALESCE(GROUP_CONCAT(CONCAT(ia.id, \':\', ia.original_name) ORDER BY ia.id SEPARATOR \'|\'), \'\')
+                FROM item_attachments ia INNER JOIN trip_items ti ON ti.id = ia.item_id WHERE ti.trip_id = t.id) AS item_att_sig,
+            (SELECT COUNT(*) FROM trip_attachments WHERE trip_id = t.id) AS trip_att_count,
+            (SELECT COALESCE(MAX(created_at), \'1970-01-01 00:00:00\') FROM trip_attachments WHERE trip_id = t.id) AS trip_att_created,
+            (SELECT COALESCE(GROUP_CONCAT(CONCAT(id, \':\', original_name) ORDER BY id SEPARATOR \'|\'), \'\')
+                FROM trip_attachments WHERE trip_id = t.id) AS trip_att_sig
+         FROM trips t
+         WHERE t.id = ?
+         LIMIT 1'
+    );
+    $st->execute([$tripId]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if ($row === false) {
+        return '';
+    }
+
+    $parts = [
+        'tu:' . ($row['trip_updated'] ?? ''),
+        'img:' . ($row['trip_image'] ?? ''),
+        'ic:' . ($row['item_count'] ?? '0'),
+        'iu:' . ($row['items_updated'] ?? ''),
+        'is:' . ($row['items_sig'] ?? ''),
+        'iac:' . ($row['item_att_count'] ?? '0'),
+        'iat:' . ($row['item_att_created'] ?? ''),
+        'ias:' . ($row['item_att_sig'] ?? ''),
+        'tac:' . ($row['trip_att_count'] ?? '0'),
+        'tat:' . ($row['trip_att_created'] ?? ''),
+        'tas:' . ($row['trip_att_sig'] ?? ''),
+    ];
+
+    if (womgo_itinerary_sections_ready($pdo)) {
+        $secSt = $pdo->prepare(
+            'SELECT
+                COUNT(*) AS section_count,
+                COALESCE(MAX(updated_at), \'1970-01-01 00:00:00\') AS sections_updated,
+                COALESCE(GROUP_CONCAT(CONCAT(id, \':\', updated_at, \':\', sort_order, \':\', title) ORDER BY id SEPARATOR \'|\'), \'\') AS sections_sig
+             FROM itinerary_sections
+             WHERE trip_id = ?'
+        );
+        $secSt->execute([$tripId]);
+        $sec = $secSt->fetch(PDO::FETCH_ASSOC);
+        if (is_array($sec)) {
+            $parts[] = 'sc:' . ($sec['section_count'] ?? '0');
+            $parts[] = 'su:' . ($sec['sections_updated'] ?? '');
+            $parts[] = 'ss:' . ($sec['sections_sig'] ?? '');
+        }
+    }
+
+    return hash('sha256', implode("\n", $parts));
+}
+
 function womgo_user_is_trip_owner(array $trip, string $userId): bool
 {
     return ($trip['owner_user_id'] ?? '') === $userId;
@@ -402,22 +468,629 @@ function womgo_trip_items_has_website(PDO $pdo): bool
 }
 
 /**
- * @return list<array{id:string,trip_id:string,item_date:?string,item_end_date:?string,item_time:?string,duration_minutes:?int,item_type:string,transport_mode:?string,flight_number:?string,title:string,location:string,website:?string,rating:?int,review_notes:?string,notes:?string,in_google_wallet:bool,sort_order:int}>
+ * Whether trip_items.price_amount / price_currency are available.
+ */
+function womgo_trip_items_has_price(PDO $pdo): bool
+{
+    static $has = null;
+    if ($has !== null) {
+        return $has;
+    }
+
+    try {
+        $col = $pdo->query("SHOW COLUMNS FROM trip_items LIKE 'price_amount'")->fetch();
+        if ($col === false) {
+            $pdo->exec('ALTER TABLE trip_items ADD COLUMN price_amount DECIMAL(12,2) NULL DEFAULT NULL AFTER notes');
+            $pdo->exec('ALTER TABLE trip_items ADD COLUMN price_currency CHAR(3) NULL DEFAULT NULL AFTER price_amount');
+            $col = $pdo->query("SHOW COLUMNS FROM trip_items LIKE 'price_amount'")->fetch();
+        }
+        $has = $col !== false;
+    } catch (Throwable $e) {
+        $has = false;
+    }
+
+    return $has;
+}
+
+/** Common ISO 4217 codes (suggested in import docs). @return list<string> */
+function womgo_price_currencies(): array
+{
+    return ['EUR', 'DKK', 'SEK', 'NOK', 'GBP', 'USD', 'CHF', 'PLN', 'CZK', 'HUF', 'ISK', 'CAD', 'AUD', 'JPY'];
+}
+
+function womgo_normalize_price_currency(string $raw): ?string
+{
+    $code = strtoupper(trim($raw));
+    if ($code === '') {
+        return null;
+    }
+    if (preg_match('/^[A-Z]{3}$/', $code) !== 1) {
+        return null;
+    }
+
+    return $code;
+}
+
+function womgo_normalize_price_amount(string $raw): ?string
+{
+    // Strip regular, no-break and narrow no-break spaces (fr grouping).
+    $s = trim(str_replace(["\xc2\xa0", "\xe2\x80\xaf", ' '], '', $raw));
+    if ($s === '') {
+        return null;
+    }
+
+    $lastComma = strrpos($s, ',');
+    $lastDot = strrpos($s, '.');
+
+    if ($lastComma !== false && $lastDot !== false) {
+        // Both separators: the right-most one is the decimal separator.
+        if ($lastComma > $lastDot) {
+            $s = str_replace('.', '', $s);
+            $s = str_replace(',', '.', $s);
+        } else {
+            $s = str_replace(',', '', $s);
+        }
+    } elseif ($lastComma !== false) {
+        // Comma only: repeated 3-digit groups mean thousands (1,234,567), else decimal.
+        if (preg_match('/^\d{1,3}(?:,\d{3})+$/', $s) === 1) {
+            $s = str_replace(',', '', $s);
+        } else {
+            $s = str_replace(',', '.', $s);
+        }
+    } elseif ($lastDot !== false && preg_match('/^\d{1,3}(?:\.\d{3})+$/', $s) === 1) {
+        // Dot only in repeated 3-digit groups means thousands (1.234.567).
+        $s = str_replace('.', '', $s);
+    }
+
+    if (preg_match('/^\d+(?:\.\d{1,2})?$/', $s) !== 1) {
+        return null;
+    }
+    $value = (float) $s;
+    if ($value < 0 || $value > 9999999999.99) {
+        return null;
+    }
+
+    return number_format($value, 2, '.', '');
+}
+
+/**
+ * @return array{amount:?string,currency:?string,error:string}
+ */
+function womgo_parse_item_price_input(string $amountRaw, string $currencyRaw): array
+{
+    $amount = womgo_normalize_price_amount($amountRaw);
+    if ($amount === null) {
+        if (trim($amountRaw) !== '') {
+            return ['amount' => null, 'currency' => null, 'error' => womgo_t('itemedit.err_price')];
+        }
+        if (trim($currencyRaw) !== '' && womgo_normalize_price_currency($currencyRaw) === null) {
+            return ['amount' => null, 'currency' => null, 'error' => womgo_t('itemedit.err_price_currency_invalid')];
+        }
+
+        return ['amount' => null, 'currency' => null, 'error' => ''];
+    }
+
+    $currency = womgo_normalize_price_currency($currencyRaw);
+    if ($currency === null) {
+        return ['amount' => null, 'currency' => null, 'error' => womgo_t('itemedit.err_price_currency')];
+    }
+
+    return ['amount' => $amount, 'currency' => $currency, 'error' => ''];
+}
+
+function womgo_format_price_amount_for_input(?string $amount): string
+{
+    if ($amount === null || $amount === '') {
+        return '';
+    }
+    $value = (float) $amount;
+    if (class_exists(NumberFormatter::class)) {
+        $fmt = new NumberFormatter(womgo_intl_locale(), NumberFormatter::DECIMAL);
+        $fmt->setAttribute(NumberFormatter::MIN_FRACTION_DIGITS, 0);
+        $fmt->setAttribute(NumberFormatter::MAX_FRACTION_DIGITS, 2);
+        $fmt->setAttribute(NumberFormatter::GROUPING_USED, 1);
+        $formatted = $fmt->format($value);
+        if ($formatted !== false) {
+            return $formatted;
+        }
+    }
+    [$dec, $thousands] = match (womgo_locale()) {
+        'da' => [',', '.'],
+        'fr' => [',', ' '],
+        default => ['.', ','],
+    };
+
+    return rtrim(rtrim(number_format($value, 2, $dec, $thousands), '0'), $dec);
+}
+
+function womgo_format_item_price(?string $amount, ?string $currency): ?string
+{
+    if ($amount === null || $currency === null || $amount === '' || $currency === '') {
+        return null;
+    }
+    $num = (float) $amount;
+    if (class_exists(NumberFormatter::class)) {
+        $fmt = new NumberFormatter(womgo_intl_locale(), NumberFormatter::CURRENCY);
+        $formatted = $fmt->formatCurrency($num, $currency);
+        if ($formatted !== false) {
+            return $formatted;
+        }
+    }
+    $dec = match (womgo_locale()) {
+        'da', 'fr' => ',',
+        default => '.',
+    };
+    $thousands = match (womgo_locale()) {
+        'da' => '.',
+        'fr' => ' ',
+        default => ',',
+    };
+
+    return $currency . ' ' . number_format($num, 2, $dec, $thousands);
+}
+
+/**
+ * Persist the optional price for an item, no-op on installs that lack the columns.
+ */
+function womgo_set_trip_item_price(PDO $pdo, string $itemId, string $tripId, ?string $amount, ?string $currency): void
+{
+    if (!womgo_trip_items_has_price($pdo)) {
+        return;
+    }
+    $pdo->prepare('UPDATE trip_items SET price_amount = ?, price_currency = ? WHERE id = ? AND trip_id = ?')
+        ->execute([$amount, $currency, $itemId, $tripId]);
+}
+
+/** Most recently used price currency on a trip, or null when none is set yet. */
+function womgo_trip_last_price_currency(PDO $pdo, string $tripId, ?string $excludeItemId = null): ?string
+{
+    if (!womgo_trip_items_has_price($pdo)) {
+        return null;
+    }
+    $sql = 'SELECT price_currency FROM trip_items
+        WHERE trip_id = ? AND price_currency IS NOT NULL AND price_currency != \'\'';
+    $params = [$tripId];
+    if ($excludeItemId !== null) {
+        $sql .= ' AND id != ?';
+        $params[] = $excludeItemId;
+    }
+    $sql .= ' ORDER BY updated_at DESC LIMIT 1';
+    $st = $pdo->prepare($sql);
+    $st->execute($params);
+    $code = $st->fetchColumn();
+
+    return is_string($code) ? womgo_normalize_price_currency($code) : null;
+}
+
+/**
+ * Sum priced items by type (converted to DKK where possible) and track unconverted amounts.
+ *
+ * @param list<array{item_type:string,price_amount:?string,price_currency:?string}> $items
+ * @return array{
+ *   total_dkk:string,
+ *   by_type:array<string,string>,
+ *   unconverted:array<string,string>,
+ *   unconverted_by_type:array<string,array<string,string>>
+ * }|null
+ */
+function womgo_trip_expense_breakdown(array $items): ?array
+{
+    require_once __DIR__ . '/exchange-rates.php';
+    $eurRates = womgo_eur_base_exchange_rates();
+
+    $byType = [];
+    $unconvertedByType = [];
+    foreach (womgo_item_types() as $type) {
+        $byType[$type] = '0.00';
+        $unconvertedByType[$type] = [];
+    }
+    $unconverted = [];
+    $hasAny = false;
+
+    foreach ($items as $it) {
+        $amount = $it['price_amount'] ?? null;
+        $currency = $it['price_currency'] ?? null;
+        if ($amount === null || $currency === null || $amount === '' || $currency === '') {
+            continue;
+        }
+        $code = womgo_normalize_price_currency((string) $currency);
+        if ($code === null || !is_numeric($amount)) {
+            continue;
+        }
+        $normalized = number_format((float) $amount, 2, '.', '');
+        $type = womgo_normalize_item_type((string) ($it['item_type'] ?? 'activity')) ?? 'other';
+
+        $dkkAmount = $eurRates !== null
+            ? womgo_convert_amount_to_dkk($normalized, $code, $eurRates)
+            : null;
+        if ($dkkAmount !== null) {
+            $byType[$type] = bcadd($byType[$type], $dkkAmount, 2);
+        } else {
+            $unconvertedByType[$type][$code] = isset($unconvertedByType[$type][$code])
+                ? bcadd($unconvertedByType[$type][$code], $normalized, 2)
+                : $normalized;
+            $unconverted[$code] = isset($unconverted[$code])
+                ? bcadd($unconverted[$code], $normalized, 2)
+                : $normalized;
+        }
+        $hasAny = true;
+    }
+
+    if (!$hasAny) {
+        return null;
+    }
+
+    $totalDkk = '0.00';
+    $byTypeNonZero = [];
+    foreach ($byType as $type => $amount) {
+        if (bccomp($amount, '0', 2) === 1) {
+            $byTypeNonZero[$type] = $amount;
+            $totalDkk = bcadd($totalDkk, $amount, 2);
+        }
+    }
+
+    $unconvertedByTypeNonZero = [];
+    foreach ($unconvertedByType as $type => $currencies) {
+        if ($currencies === []) {
+            continue;
+        }
+        ksort($currencies);
+        $unconvertedByTypeNonZero[$type] = $currencies;
+    }
+
+    ksort($unconverted);
+
+    return [
+        'total_dkk' => $totalDkk,
+        'by_type' => $byTypeNonZero,
+        'unconverted' => $unconverted,
+        'unconverted_by_type' => $unconvertedByTypeNonZero,
+    ];
+}
+
+/**
+ * @param array{total_dkk:string,unconverted:array<string,string>} $breakdown
+ */
+function womgo_format_expense_summary_label(array $breakdown, string $displayCurrency = 'DKK'): string
+{
+    $parts = [];
+    if (bccomp($breakdown['total_dkk'], '0', 2) === 1) {
+        require_once __DIR__ . '/exchange-rates.php';
+        $eurRates = womgo_eur_base_exchange_rates();
+        $amount = $displayCurrency === 'DKK'
+            ? $breakdown['total_dkk']
+            : ($eurRates !== null
+                ? womgo_convert_dkk_to_currency($breakdown['total_dkk'], $displayCurrency, $eurRates)
+                : null);
+        if ($amount !== null) {
+            $formatted = womgo_format_item_price($amount, $displayCurrency);
+            if ($formatted !== null) {
+                $parts[] = $formatted;
+            }
+        }
+    }
+    foreach ($breakdown['unconverted'] as $code => $amount) {
+        $label = womgo_format_item_price($amount, $code);
+        if ($label !== null) {
+            $parts[] = $label;
+        }
+    }
+
+    return implode(' + ', $parts);
+}
+
+/**
+ * Whether itinerary_sections and trip_items.section_id are available.
+ */
+function womgo_itinerary_sections_ready(PDO $pdo): bool
+{
+    static $ready = null;
+    if ($ready !== null) {
+        return $ready;
+    }
+
+    try {
+        womgo_db_ensure_itinerary_sections($pdo);
+        $pdo->query('SELECT 1 FROM itinerary_sections LIMIT 1');
+        $ready = womgo_db_has_column($pdo, 'trip_items', 'section_id');
+    } catch (Throwable $e) {
+        $ready = false;
+    }
+
+    return $ready;
+}
+
+/**
+ * @return list<array{id:string,trip_id:string,title:string,sort_order:int}>
+ */
+function womgo_list_itinerary_sections(PDO $pdo, string $tripId): array
+{
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        return [];
+    }
+    $st = $pdo->prepare(
+        'SELECT id, trip_id, title, sort_order
+         FROM itinerary_sections
+         WHERE trip_id = ?
+         ORDER BY sort_order ASC, created_at ASC'
+    );
+    $st->execute([$tripId]);
+    $out = [];
+    foreach ($st->fetchAll() as $r) {
+        $out[] = [
+            'id' => (string) $r['id'],
+            'trip_id' => (string) $r['trip_id'],
+            'title' => (string) $r['title'],
+            'sort_order' => (int) $r['sort_order'],
+        ];
+    }
+
+    return $out;
+}
+
+/**
+ * @return array{id:string,trip_id:string,title:string,sort_order:int}|null
+ */
+function womgo_get_itinerary_section(PDO $pdo, string $sectionId): ?array
+{
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        return null;
+    }
+    $st = $pdo->prepare(
+        'SELECT id, trip_id, title, sort_order
+         FROM itinerary_sections
+         WHERE id = ?
+         LIMIT 1'
+    );
+    $st->execute([$sectionId]);
+    $r = $st->fetch();
+    if ($r === false) {
+        return null;
+    }
+
+    return [
+        'id' => (string) $r['id'],
+        'trip_id' => (string) $r['trip_id'],
+        'title' => (string) $r['title'],
+        'sort_order' => (int) $r['sort_order'],
+    ];
+}
+
+function womgo_create_itinerary_section(PDO $pdo, string $tripId, string $userId, string $title): string
+{
+    womgo_require_trip_edit($pdo, $tripId, $userId);
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        throw new RuntimeException('Sections are not available.');
+    }
+    $title = trim($title);
+    if ($title === '') {
+        throw new InvalidArgumentException('Section title is required.');
+    }
+
+    $maxSt = $pdo->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_sort FROM itinerary_sections WHERE trip_id = ?');
+    $maxSt->execute([$tripId]);
+    $nextSort = (int) ($maxSt->fetchColumn() ?: 0);
+    $id = womgo_uuid_v4();
+    $pdo->prepare(
+        'INSERT INTO itinerary_sections (id, trip_id, title, sort_order) VALUES (?, ?, ?, ?)'
+    )->execute([$id, $tripId, mb_substr($title, 0, 200), $nextSort]);
+
+    return $id;
+}
+
+function womgo_rename_itinerary_section(PDO $pdo, string $sectionId, string $userId, string $title): void
+{
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        throw new RuntimeException('Sections are not available.');
+    }
+    $sec = womgo_get_itinerary_section($pdo, $sectionId);
+    if ($sec === null) {
+        throw new InvalidArgumentException('Section not found.');
+    }
+    womgo_require_trip_edit($pdo, $sec['trip_id'], $userId);
+    $title = trim($title);
+    if ($title === '') {
+        throw new InvalidArgumentException('Section title is required.');
+    }
+    $pdo->prepare('UPDATE itinerary_sections SET title = ? WHERE id = ? AND trip_id = ?')
+        ->execute([mb_substr($title, 0, 200), $sectionId, $sec['trip_id']]);
+}
+
+function womgo_delete_itinerary_section(PDO $pdo, string $sectionId, string $userId): void
+{
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        throw new RuntimeException('Sections are not available.');
+    }
+    $sec = womgo_get_itinerary_section($pdo, $sectionId);
+    if ($sec === null) {
+        throw new InvalidArgumentException('Section not found.');
+    }
+    womgo_require_trip_edit($pdo, $sec['trip_id'], $userId);
+    $pdo->prepare('DELETE FROM itinerary_sections WHERE id = ? AND trip_id = ?')
+        ->execute([$sectionId, $sec['trip_id']]);
+}
+
+/**
+ * Persist named itinerary section order after drag-and-drop.
+ *
+ * @param list<string> $sectionIds
+ */
+function womgo_reorder_itinerary_sections(PDO $pdo, string $tripId, string $userId, array $sectionIds): void
+{
+    womgo_require_trip_edit($pdo, $tripId, $userId);
+    if (!womgo_itinerary_sections_ready($pdo)) {
+        throw new InvalidArgumentException('Sections are not available.');
+    }
+
+    $st = $pdo->prepare('SELECT id FROM itinerary_sections WHERE trip_id = ?');
+    $st->execute([$tripId]);
+    $expected = [];
+    foreach ($st->fetchAll() as $row) {
+        $expected[(string) $row['id']] = true;
+    }
+
+    $seen = [];
+    $updates = [];
+    $sort = 0;
+    foreach ($sectionIds as $rawId) {
+        if (!is_string($rawId)) {
+            throw new InvalidArgumentException('Invalid section id.');
+        }
+        $sectionId = womgo_parse_uuid_param($rawId);
+        if ($sectionId === null) {
+            throw new InvalidArgumentException('Invalid section id.');
+        }
+        if (isset($seen[$sectionId])) {
+            throw new InvalidArgumentException('Duplicate section id.');
+        }
+        if (!isset($expected[$sectionId])) {
+            throw new InvalidArgumentException('Section does not belong to this trip.');
+        }
+        $seen[$sectionId] = true;
+        $updates[] = ['id' => $sectionId, 'sort' => $sort++];
+    }
+
+    if (count($seen) !== count($expected)) {
+        throw new InvalidArgumentException('All itinerary sections must be included.');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $upd = $pdo->prepare('UPDATE itinerary_sections SET sort_order = ? WHERE id = ? AND trip_id = ?');
+        foreach ($updates as $u) {
+            $upd->execute([$u['sort'], $u['id'], $tripId]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Shift sort_order up so a new item can be inserted at the top of a group.
+ */
+function womgo_bump_trip_item_sort_orders_for_top_insert(
+    PDO $pdo,
+    string $tripId,
+    ?string $itemDate,
+    ?string $sectionId,
+): void {
+    $sectionsReady = womgo_itinerary_sections_ready($pdo);
+    if ($sectionId !== null && $sectionsReady) {
+        if ($itemDate !== null) {
+            $pdo->prepare(
+                'UPDATE trip_items SET sort_order = sort_order + 1
+                 WHERE trip_id = ? AND section_id = ? AND item_date = ?'
+            )->execute([$tripId, $sectionId, $itemDate]);
+
+            return;
+        }
+        $pdo->prepare(
+            'UPDATE trip_items SET sort_order = sort_order + 1
+             WHERE trip_id = ? AND section_id = ? AND item_date IS NULL'
+        )->execute([$tripId, $sectionId]);
+
+        return;
+    }
+    if ($itemDate !== null) {
+        $sql = 'UPDATE trip_items SET sort_order = sort_order + 1 WHERE trip_id = ? AND item_date = ?';
+        if ($sectionsReady) {
+            $sql .= ' AND section_id IS NULL';
+        }
+        $pdo->prepare($sql)->execute([$tripId, $itemDate]);
+
+        return;
+    }
+    $sql = 'UPDATE trip_items SET sort_order = sort_order + 1 WHERE trip_id = ? AND item_date IS NULL';
+    if ($sectionsReady) {
+        $sql .= ' AND section_id IS NULL';
+    }
+    $pdo->prepare($sql)->execute([$tripId]);
+}
+
+/**
+ * Group itinerary items by date key ('' for undated). Undated first, then ascending dates.
+ *
+ * @param list<array{item_date:?string,item_time:?string,sort_order:int,id?:string}> $items
+ * @return list<array{date:string,list:list<array>}>
+ */
+function womgo_group_itinerary_items_by_date(array $items): array
+{
+    $groups = [];
+    foreach ($items as $it) {
+        $key = $it['item_date'] ?? '';
+        $key = is_string($key) ? $key : '';
+        $groups[$key] = $groups[$key] ?? [];
+        $groups[$key][] = $it;
+    }
+    $out = [];
+    if (isset($groups[''])) {
+        $out[] = ['date' => '', 'list' => womgo_sort_itinerary_group_items($groups[''])];
+        unset($groups['']);
+    }
+    $dates = array_keys($groups);
+    sort($dates);
+    foreach ($dates as $dateKey) {
+        $out[] = ['date' => $dateKey, 'list' => womgo_sort_itinerary_group_items($groups[$dateKey])];
+    }
+
+    return $out;
+}
+
+/**
+ * Sort items within an itinerary group (date section, named section, or unscheduled).
+ *
+ * @param list<array{item_time:?string,sort_order:int,created_at?:string}> $items
+ * @return list<array{item_time:?string,sort_order:int,created_at?:string}>
+ */
+function womgo_sort_itinerary_group_items(array $items): array
+{
+    usort($items, static function (array $a, array $b): int {
+        $sortCmp = ($a['sort_order'] ?? 0) <=> ($b['sort_order'] ?? 0);
+        if ($sortCmp !== 0) {
+            return $sortCmp;
+        }
+        $aTime = $a['item_time'] ?? null;
+        $bTime = $b['item_time'] ?? null;
+        $aHasTime = is_string($aTime) && $aTime !== '';
+        $bHasTime = is_string($bTime) && $bTime !== '';
+        if ($aHasTime && $bHasTime) {
+            $timeCmp = strcmp($aTime, $bTime);
+            if ($timeCmp !== 0) {
+                return $timeCmp;
+            }
+        } elseif ($aHasTime !== $bHasTime) {
+            return $aHasTime ? -1 : 1;
+        }
+
+        return strcmp((string) ($a['id'] ?? ''), (string) ($b['id'] ?? ''));
+    });
+
+    return $items;
+}
+
+/**
+ * @return list<array{id:string,trip_id:string,item_date:?string,item_end_date:?string,item_time:?string,duration_minutes:?int,item_type:string,transport_mode:?string,flight_number:?string,title:string,location:string,website:?string,rating:?int,review_notes:?string,notes:?string,price_amount:?string,price_currency:?string,in_google_wallet:bool,sort_order:int,section_id:?string}>
  */
 function womgo_list_trip_items(PDO $pdo, string $tripId): array
 {
     $reviewCol = womgo_trip_items_has_review_notes($pdo) ? 'review_notes' : 'NULL AS review_notes';
     $websiteCol = womgo_trip_items_has_website($pdo) ? 'website' : 'NULL AS website';
+    $priceCols = womgo_trip_items_has_price($pdo) ? 'price_amount, price_currency' : 'NULL AS price_amount, NULL AS price_currency';
+    $sectionCol = womgo_itinerary_sections_ready($pdo) ? 'section_id' : 'NULL AS section_id';
     $st = $pdo->prepare(
-        'SELECT id, trip_id, item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, ' . $websiteCol . ', rating, ' . $reviewCol . ', notes, in_google_wallet, sort_order
+        'SELECT id, trip_id, ' . $sectionCol . ', item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, ' . $websiteCol . ', rating, ' . $reviewCol . ', notes, ' . $priceCols . ', in_google_wallet, sort_order
          FROM trip_items
          WHERE trip_id = ?
          ORDER BY
             CASE WHEN item_date IS NULL THEN 1 ELSE 0 END,
             item_date ASC,
+            sort_order ASC,
             CASE WHEN item_time IS NULL THEN 1 ELSE 0 END,
             item_time ASC,
-            sort_order ASC,
             created_at ASC'
     );
     $st->execute([$tripId]);
@@ -426,6 +1099,7 @@ function womgo_list_trip_items(PDO $pdo, string $tripId): array
         $out[] = [
             'id' => (string) $r['id'],
             'trip_id' => (string) $r['trip_id'],
+            'section_id' => ($r['section_id'] ?? null) === null ? null : (string) $r['section_id'],
             'item_date' => $r['item_date'] === null ? null : (string) $r['item_date'],
             'item_end_date' => $r['item_end_date'] === null ? null : (string) $r['item_end_date'],
             'item_time' => $r['item_time'] === null ? null : (string) $r['item_time'],
@@ -439,6 +1113,8 @@ function womgo_list_trip_items(PDO $pdo, string $tripId): array
             'rating' => $r['rating'] === null ? null : (int) $r['rating'],
             'review_notes' => $r['review_notes'] === null ? null : (string) $r['review_notes'],
             'notes' => $r['notes'] === null ? null : (string) $r['notes'],
+            'price_amount' => $r['price_amount'] === null ? null : (string) $r['price_amount'],
+            'price_currency' => $r['price_currency'] === null ? null : (string) $r['price_currency'],
             'in_google_wallet' => (int) ($r['in_google_wallet'] ?? 0) === 1,
             'sort_order' => (int) $r['sort_order'],
         ];
@@ -448,14 +1124,16 @@ function womgo_list_trip_items(PDO $pdo, string $tripId): array
 }
 
 /**
- * @return array{id:string,trip_id:string,item_date:?string,item_end_date:?string,item_time:?string,duration_minutes:?int,item_type:string,transport_mode:?string,flight_number:?string,title:string,location:string,website:?string,rating:?int,review_notes:?string,notes:?string,in_google_wallet:bool,sort_order:int}|null
+ * @return array{id:string,trip_id:string,section_id:?string,item_date:?string,item_end_date:?string,item_time:?string,duration_minutes:?int,item_type:string,transport_mode:?string,flight_number:?string,title:string,location:string,website:?string,rating:?int,review_notes:?string,notes:?string,price_amount:?string,price_currency:?string,in_google_wallet:bool,sort_order:int}|null
  */
 function womgo_get_trip_item(PDO $pdo, string $itemId): ?array
 {
     $reviewCol = womgo_trip_items_has_review_notes($pdo) ? 'review_notes' : 'NULL AS review_notes';
     $websiteCol = womgo_trip_items_has_website($pdo) ? 'website' : 'NULL AS website';
+    $priceCols = womgo_trip_items_has_price($pdo) ? 'price_amount, price_currency' : 'NULL AS price_amount, NULL AS price_currency';
+    $sectionCol = womgo_itinerary_sections_ready($pdo) ? 'section_id' : 'NULL AS section_id';
     $st = $pdo->prepare(
-        'SELECT id, trip_id, item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, ' . $websiteCol . ', rating, ' . $reviewCol . ', notes, in_google_wallet, sort_order
+        'SELECT id, trip_id, ' . $sectionCol . ', item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, ' . $websiteCol . ', rating, ' . $reviewCol . ', notes, ' . $priceCols . ', in_google_wallet, sort_order
          FROM trip_items WHERE id = ? LIMIT 1'
     );
     $st->execute([$itemId]);
@@ -467,6 +1145,7 @@ function womgo_get_trip_item(PDO $pdo, string $itemId): ?array
     return [
         'id' => (string) $r['id'],
         'trip_id' => (string) $r['trip_id'],
+        'section_id' => ($r['section_id'] ?? null) === null ? null : (string) $r['section_id'],
         'item_date' => $r['item_date'] === null ? null : (string) $r['item_date'],
         'item_end_date' => $r['item_end_date'] === null ? null : (string) $r['item_end_date'],
         'item_time' => $r['item_time'] === null ? null : (string) $r['item_time'],
@@ -480,6 +1159,8 @@ function womgo_get_trip_item(PDO $pdo, string $itemId): ?array
         'rating' => $r['rating'] === null ? null : (int) $r['rating'],
         'review_notes' => $r['review_notes'] === null ? null : (string) $r['review_notes'],
         'notes' => $r['notes'] === null ? null : (string) $r['notes'],
+        'price_amount' => $r['price_amount'] === null ? null : (string) $r['price_amount'],
+        'price_currency' => $r['price_currency'] === null ? null : (string) $r['price_currency'],
         'in_google_wallet' => (int) ($r['in_google_wallet'] ?? 0) === 1,
         'sort_order' => (int) $r['sort_order'],
     ];
@@ -529,7 +1210,7 @@ function womgo_set_trip_item_website(PDO $pdo, string $itemId, string $tripId, ?
 }
 
 /**
- * @return list<array{id:int,item_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,created_at:string}>
+ * @return list<array{id:string,item_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,created_at:string}>
  */
 function womgo_list_item_attachments(PDO $pdo, string $itemId): array
 {
@@ -537,13 +1218,13 @@ function womgo_list_item_attachments(PDO $pdo, string $itemId): array
         'SELECT id, item_id, file_path, original_name, mime_type, file_size, created_at
          FROM item_attachments
          WHERE item_id = ?
-         ORDER BY id ASC'
+         ORDER BY created_at ASC'
     );
     $st->execute([$itemId]);
     $out = [];
     foreach ($st->fetchAll() as $r) {
         $out[] = [
-            'id' => (int) $r['id'],
+            'id' => (string) $r['id'],
             'item_id' => (string) $r['item_id'],
             'file_path' => (string) $r['file_path'],
             'original_name' => (string) $r['original_name'],
@@ -558,9 +1239,9 @@ function womgo_list_item_attachments(PDO $pdo, string $itemId): array
 /**
  * Get attachment row + ownership info by attachment id.
  *
- * @return array{id:int,item_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,trip_id:string,trip_name:string,owner_user_id:string,item_title:string}|null
+ * @return array{id:string,item_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,trip_id:string,trip_name:string,owner_user_id:string,item_title:string}|null
  */
-function womgo_get_attachment_with_owner(PDO $pdo, int $attachmentId): ?array
+function womgo_get_attachment_with_owner(PDO $pdo, string $attachmentId): ?array
 {
     $st = $pdo->prepare(
         'SELECT a.id, a.item_id, a.file_path, a.original_name, a.mime_type, a.file_size,
@@ -578,7 +1259,7 @@ function womgo_get_attachment_with_owner(PDO $pdo, int $attachmentId): ?array
         return null;
     }
     return [
-        'id' => (int) $r['id'],
+        'id' => (string) $r['id'],
         'item_id' => (string) $r['item_id'],
         'file_path' => (string) $r['file_path'],
         'original_name' => (string) $r['original_name'],
@@ -594,7 +1275,7 @@ function womgo_get_attachment_with_owner(PDO $pdo, int $attachmentId): ?array
 /**
  * Files attached to a trip's overall notes & tips.
  *
- * @return list<array{id:int,trip_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,created_at:string}>
+ * @return list<array{id:string,trip_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,created_at:string}>
  */
 function womgo_list_trip_attachments(PDO $pdo, string $tripId): array
 {
@@ -604,12 +1285,12 @@ function womgo_list_trip_attachments(PDO $pdo, string $tripId): array
             'SELECT id, trip_id, file_path, original_name, mime_type, file_size, created_at
              FROM trip_attachments
              WHERE trip_id = ?
-             ORDER BY id ASC'
+             ORDER BY created_at ASC'
         );
         $st->execute([$tripId]);
         foreach ($st->fetchAll() as $r) {
             $out[] = [
-                'id' => (int) $r['id'],
+                'id' => (string) $r['id'],
                 'trip_id' => (string) $r['trip_id'],
                 'file_path' => (string) $r['file_path'],
                 'original_name' => (string) $r['original_name'],
@@ -628,9 +1309,9 @@ function womgo_list_trip_attachments(PDO $pdo, string $tripId): array
 /**
  * Get a trip attachment row + owning trip info by attachment id.
  *
- * @return array{id:int,trip_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,trip_name:string,owner_user_id:string}|null
+ * @return array{id:string,trip_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int,trip_name:string,owner_user_id:string}|null
  */
-function womgo_get_trip_attachment_with_owner(PDO $pdo, int $attachmentId): ?array
+function womgo_get_trip_attachment_with_owner(PDO $pdo, string $attachmentId): ?array
 {
     try {
         $st = $pdo->prepare(
@@ -651,7 +1332,7 @@ function womgo_get_trip_attachment_with_owner(PDO $pdo, int $attachmentId): ?arr
     }
 
     return [
-        'id' => (int) $r['id'],
+        'id' => (string) $r['id'],
         'trip_id' => (string) $r['trip_id'],
         'file_path' => (string) $r['file_path'],
         'original_name' => (string) $r['original_name'],
@@ -694,9 +1375,10 @@ function womgo_store_trip_note_attachments(PDO $pdo, string $tripId, mixed $file
         try {
             $stored = womgo_store_uploaded_file($fileArr, 'trip-attachments');
             $pdo->prepare(
-                'INSERT INTO trip_attachments (trip_id, file_path, original_name, mime_type, file_size)
-                 VALUES (?, ?, ?, ?, ?)'
+                'INSERT INTO trip_attachments (id, trip_id, file_path, original_name, mime_type, file_size)
+                 VALUES (?, ?, ?, ?, ?, ?)'
             )->execute([
+                womgo_uuid_v4(),
                 $tripId,
                 $stored['rel_path'],
                 $stored['original_name'],
@@ -709,6 +1391,68 @@ function womgo_store_trip_note_attachments(PDO $pdo, string $tripId, mixed $file
     }
 }
 
+/**
+ * Store uploaded attachments for a trip item.
+ * Best-effort: individual file failures are skipped silently.
+ *
+ * @return list<array{id:string,item_id:string,file_path:string,original_name:string,mime_type:?string,file_size:?int}>
+ */
+function womgo_store_item_attachments(PDO $pdo, string $itemId, mixed $files): array
+{
+    if (!is_array($files)) {
+        return [];
+    }
+    $names = $files['name'] ?? null;
+    $tmpNames = $files['tmp_name'] ?? null;
+    $errors = $files['error'] ?? null;
+    $sizes = $files['size'] ?? null;
+    if (!is_array($names) || !is_array($tmpNames) || !is_array($errors)) {
+        return [];
+    }
+
+    $created = [];
+    $n = count($names);
+    for ($i = 0; $i < $n; $i++) {
+        $err = (int) ($errors[$i] ?? UPLOAD_ERR_NO_FILE);
+        if ($err === UPLOAD_ERR_NO_FILE) {
+            continue;
+        }
+        $fileArr = [
+            'name' => (string) ($names[$i] ?? 'file'),
+            'tmp_name' => (string) ($tmpNames[$i] ?? ''),
+            'error' => $err,
+            'size' => is_array($sizes) ? ($sizes[$i] ?? null) : null,
+        ];
+        try {
+            $stored = womgo_store_uploaded_file($fileArr, 'item-attachments');
+            $attId = womgo_uuid_v4();
+            $pdo->prepare(
+                'INSERT INTO item_attachments (id, item_id, file_path, original_name, mime_type, file_size)
+                 VALUES (?, ?, ?, ?, ?, ?)'
+            )->execute([
+                $attId,
+                $itemId,
+                $stored['rel_path'],
+                $stored['original_name'],
+                $stored['mime'],
+                $stored['size'],
+            ]);
+            $created[] = [
+                'id' => $attId,
+                'item_id' => $itemId,
+                'file_path' => $stored['rel_path'],
+                'original_name' => $stored['original_name'],
+                'mime_type' => $stored['mime'],
+                'file_size' => $stored['size'],
+            ];
+        } catch (Throwable $eUp) {
+            // Best-effort: ignore single-file failures.
+        }
+    }
+
+    return $created;
+}
+
 /** Allowed itinerary item types. @return list<string> */
 function womgo_item_types(): array
 {
@@ -718,7 +1462,7 @@ function womgo_item_types(): array
 /** Allowed transport modes (only meaningful for the 'transport' type). @return list<string> */
 function womgo_transport_modes(): array
 {
-    return ['own_car', 'flight', 'ferry', 'train', 'bicycle', 'rented_car', 'taxi', 'other'];
+    return ['own_car', 'flight', 'ferry', 'train', 'bus', 'bicycle', 'rented_car', 'taxi', 'other'];
 }
 
 function womgo_normalize_item_type(string $raw): ?string
@@ -939,9 +1683,10 @@ function womgo_accommodation_covers_night(array $item, string $nightYmd): bool
  *
  * @param list<array{item_type:string,item_date:?string,item_end_date:?string}> $items
  * @param list<string> $scheduledDates
+ * @param string|null $minDateYmd When set, only nights on or after this date are included (excludes passed days).
  * @return list<string>
  */
-function womgo_trip_nights_missing_accommodation(array $trip, array $items, array $scheduledDates): array
+function womgo_trip_nights_missing_accommodation(array $trip, array $items, array $scheduledDates, ?string $minDateYmd = null): array
 {
     $start = womgo_trip_first_day_ymd($trip, $scheduledDates);
     $end = womgo_trip_last_day_ymd($trip, $scheduledDates);
@@ -963,6 +1708,10 @@ function womgo_trip_nights_missing_accommodation(array $trip, array $items, arra
         $missing = [];
         while ($cursor <= $lastNight) {
             $night = $cursor->format('Y-m-d');
+            if ($minDateYmd !== null && $night < $minDateYmd) {
+                $cursor = $cursor->modify('+1 day');
+                continue;
+            }
             $covered = false;
             foreach ($accommodations as $it) {
                 if (womgo_accommodation_covers_night($it, $night)) {
@@ -1020,6 +1769,7 @@ function womgo_item_scheduled_start_datetime(array $item): ?DateTimeImmutable
  * Timed transport/activity items whose duration runs past the next timed item's start.
  *
  * @param list<array{id:string,item_type:string,item_date:?string,item_time:?string,duration_minutes:?int,title:string,sort_order:int}> $items
+ * @param string|null $minDateYmd When set, only overlaps on or after this date are included (excludes passed days).
  * @return list<array{
  *   first_id:string,
  *   second_id:string,
@@ -1029,7 +1779,7 @@ function womgo_item_scheduled_start_datetime(array $item): ?DateTimeImmutable
  *   overlap_end:DateTimeImmutable
  * }>
  */
-function womgo_trip_schedule_timed_overlaps(array $items): array
+function womgo_trip_schedule_timed_overlaps(array $items, ?string $minDateYmd = null): array
 {
     $timed = [];
     foreach ($items as $it) {
@@ -1070,6 +1820,9 @@ function womgo_trip_schedule_timed_overlaps(array $items): array
         }
         $second = $timed[$i + 1]['item'];
         $secondStart = $timed[$i + 1]['start'];
+        if ($minDateYmd !== null && $secondStart->format('Y-m-d') < $minDateYmd) {
+            continue;
+        }
         if ($firstEnd > $secondStart) {
             $overlaps[] = [
                 'first_id' => (string) $first['id'],
@@ -1123,17 +1876,16 @@ function womgo_trip_schedule_overlap_description(array $overlap): string
 /**
  * @param array{first_id:string,second_id:string,first_title:string,second_title:string,overlap_start:DateTimeImmutable,overlap_end:DateTimeImmutable} $overlap
  */
-function womgo_trip_schedule_overlap_description_html(array $overlap, bool $linkItems): string
+function womgo_trip_schedule_overlap_description_html(array $overlap, bool $linkItems, string $tripId = ''): string
 {
     $duration = womgo_h(womgo_trip_schedule_overlap_duration_label($overlap));
     $firstTitle = womgo_h($overlap['first_title']);
     $secondTitle = womgo_h($overlap['second_title']);
 
-    if ($linkItems) {
-        $firstIdQ = rawurlencode($overlap['first_id']);
-        $secondIdQ = rawurlencode($overlap['second_id']);
-        $first = '<strong><a href="item-edit.php?id=' . womgo_h($firstIdQ) . '">' . $firstTitle . '</a></strong>';
-        $second = '<strong><a href="item-edit.php?id=' . womgo_h($secondIdQ) . '">' . $secondTitle . '</a></strong>';
+    if ($linkItems && $tripId !== '') {
+        $focusDate = $overlap['overlap_start']->format('Y-m-d');
+        $first = '<strong><a href="' . womgo_h(womgo_trip_item_itinerary_href($tripId, $overlap['first_id'], $focusDate)) . '">' . $firstTitle . '</a></strong>';
+        $second = '<strong><a href="' . womgo_h(womgo_trip_item_itinerary_href($tripId, $overlap['second_id'], $focusDate)) . '">' . $secondTitle . '</a></strong>';
     } else {
         $first = '<strong>' . $firstTitle . '</strong>';
         $second = '<strong>' . $secondTitle . '</strong>';
@@ -1152,6 +1904,11 @@ function womgo_trip_warning_key_schedule_overlap(string $firstId, string $second
     return 'schedule_overlap:' . $firstId . ':' . $secondId;
 }
 
+function womgo_trip_warning_key_missing_rating(string $itemId): string
+{
+    return 'missing_rating:' . $itemId;
+}
+
 function womgo_trip_warning_key_is_valid(string $warningKey): bool
 {
     if (preg_match('/^missing_accommodation:(\d{4}-\d{2}-\d{2})$/', $warningKey) === 1) {
@@ -1159,6 +1916,9 @@ function womgo_trip_warning_key_is_valid(string $warningKey): bool
     }
     if (preg_match('/^schedule_overlap:([0-9a-f-]{36}):([0-9a-f-]{36})$/', $warningKey, $m) === 1) {
         return womgo_parse_uuid($m[1]) !== null && womgo_parse_uuid($m[2]) !== null;
+    }
+    if (preg_match('/^missing_rating:([0-9a-f-]{36})$/', $warningKey, $m) === 1) {
+        return womgo_parse_uuid($m[1]) !== null;
     }
 
     return false;
@@ -1228,6 +1988,87 @@ function womgo_trip_filter_ignored_schedule_overlaps(array $overlaps, array $ign
 }
 
 /**
+ * Whether a rateable item is past due for a rating (unrated and the day has passed).
+ *
+ * @param array{item_type:string,item_date:?string,item_end_date:?string,rating:?int} $item
+ */
+function womgo_trip_item_is_unrated_past_due(array $item, string $todayYmd): bool
+{
+    $type = (string) ($item['item_type'] ?? '');
+    if (!in_array($type, ['activity', 'restaurant', 'accommodation'], true)) {
+        return false;
+    }
+    if (($item['rating'] ?? null) !== null) {
+        return false;
+    }
+    if ($type === 'accommodation') {
+        $end = $item['item_end_date'] ?? null;
+        if (is_string($end) && $end !== '') {
+            return $end < $todayYmd;
+        }
+        $start = $item['item_date'] ?? null;
+
+        return is_string($start) && $start !== '' && $start < $todayYmd;
+    }
+    $date = $item['item_date'] ?? null;
+
+    return is_string($date) && $date !== '' && $date < $todayYmd;
+}
+
+/**
+ * @param list<array{id:string,item_type:string,item_date:?string,item_end_date:?string,item_time:?string,title:string,rating:?int,sort_order:int}> $items
+ * @return list<array{id:string,item_type:string,item_date:?string,item_end_date:?string,item_time:?string,title:string,rating:?int,sort_order:int}>
+ */
+function womgo_trip_unrated_past_due_items(array $items, string $todayYmd): array
+{
+    $out = [];
+    foreach ($items as $it) {
+        if (womgo_trip_item_is_unrated_past_due($it, $todayYmd)) {
+            $out[] = $it;
+        }
+    }
+    usort($out, static function (array $a, array $b): int {
+        $da = (string) ($a['item_date'] ?? '');
+        $db = (string) ($b['item_date'] ?? '');
+        if ($da !== $db) {
+            return $da <=> $db;
+        }
+
+        return ((int) ($a['sort_order'] ?? 0)) <=> ((int) ($b['sort_order'] ?? 0));
+    });
+
+    return $out;
+}
+
+/**
+ * @param list<array{id:string}> $items
+ * @param array<string, true> $ignoredKeys
+ * @return list<array{id:string,item_type:string,item_date:?string,item_end_date:?string,item_time:?string,title:string,rating:?int,sort_order:int}>
+ */
+function womgo_trip_filter_ignored_missing_ratings(array $items, array $ignoredKeys): array
+{
+    return array_values(array_filter(
+        $items,
+        static fn (array $item): bool => !isset($ignoredKeys[womgo_trip_warning_key_missing_rating((string) $item['id'])]),
+    ));
+}
+
+/**
+ * Trip page link date when focusing an unrated item (accommodation uses check-in day).
+ *
+ * @param array{item_type:string,item_date:?string,item_end_date:?string} $item
+ */
+function womgo_trip_missing_rating_focus_date(array $item, string $fallbackYmd): string
+{
+    $start = (string) ($item['item_date'] ?? '');
+    if ($start !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $start) === 1) {
+        return $start;
+    }
+
+    return $fallbackYmd;
+}
+
+/**
  * Ordered Y-m-d keys for itinerary day sections, including every day in the trip date range.
  *
  * @param array{start_date:?string,end_date:?string} $trip
@@ -1238,6 +2079,9 @@ function womgo_itinerary_scheduled_dates(array $trip, array $items): array
 {
     $keys = [];
     foreach ($items as $it) {
+        if (is_string($it['section_id'] ?? null) && ($it['section_id'] ?? '') !== '') {
+            continue;
+        }
         $d = $it['item_date'] ?? null;
         if (is_string($d) && $d !== '') {
             $keys[$d] = true;
@@ -1268,17 +2112,21 @@ function womgo_itinerary_scheduled_dates(array $trip, array $items): array
 /**
  * Persist itinerary order after drag-and-drop.
  *
- * @param list<array{date:?string,items:list<string>}> $sections
+ * @param list<array{date:?string,section_id:?string,items:list<string>}> $sections
  */
 function womgo_reorder_trip_items(PDO $pdo, string $tripId, string $userId, array $sections): void
 {
     womgo_require_trip_edit($pdo, $tripId, $userId);
+    $sectionsReady = womgo_itinerary_sections_ready($pdo);
 
-    $st = $pdo->prepare('SELECT id FROM trip_items WHERE trip_id = ?');
+    $st = $pdo->prepare('SELECT id, item_date FROM trip_items WHERE trip_id = ?');
     $st->execute([$tripId]);
     $expectedIds = [];
-    foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $id) {
-        $expectedIds[(string) $id] = true;
+    $existingDates = [];
+    foreach ($st->fetchAll() as $row) {
+        $id = (string) $row['id'];
+        $expectedIds[$id] = true;
+        $existingDates[$id] = $row['item_date'] === null ? null : (string) $row['item_date'];
     }
 
     $seen = [];
@@ -1300,6 +2148,25 @@ function womgo_reorder_trip_items(PDO $pdo, string $tripId, string $userId, arra
             }
         }
 
+        $sectionId = null;
+        $rawSectionId = $section['section_id'] ?? null;
+        if ($rawSectionId !== null && $rawSectionId !== '') {
+            if (!$sectionsReady) {
+                throw new InvalidArgumentException('Sections are not available.');
+            }
+            if (!is_string($rawSectionId)) {
+                throw new InvalidArgumentException('Invalid section id.');
+            }
+            $sectionId = womgo_parse_uuid_param($rawSectionId);
+            if ($sectionId === null) {
+                throw new InvalidArgumentException('Invalid section id.');
+            }
+            $sec = womgo_get_itinerary_section($pdo, $sectionId);
+            if ($sec === null || $sec['trip_id'] !== $tripId) {
+                throw new InvalidArgumentException('Section does not belong to this trip.');
+            }
+        }
+
         $itemIds = $section['items'] ?? null;
         if (!is_array($itemIds)) {
             throw new InvalidArgumentException('Invalid items list.');
@@ -1317,7 +2184,19 @@ function womgo_reorder_trip_items(PDO $pdo, string $tripId, string $userId, arra
                 throw new InvalidArgumentException('Item does not belong to this trip.');
             }
             $seen[$itemId] = true;
-            $updates[] = ['id' => $itemId, 'date' => $itemDate, 'sort' => $sort++];
+            $resolvedDate = $itemDate;
+            if ($resolvedDate === null && $sectionId !== null) {
+                $prevDate = $existingDates[$itemId] ?? null;
+                if (is_string($prevDate) && $prevDate !== '') {
+                    $resolvedDate = $prevDate;
+                }
+            }
+            $updates[] = [
+                'id' => $itemId,
+                'date' => $resolvedDate,
+                'section_id' => $sectionId,
+                'sort' => $sort++,
+            ];
         }
     }
 
@@ -1327,11 +2206,20 @@ function womgo_reorder_trip_items(PDO $pdo, string $tripId, string $userId, arra
 
     $pdo->beginTransaction();
     try {
-        $upd = $pdo->prepare(
-            'UPDATE trip_items SET item_date = ?, sort_order = ? WHERE id = ? AND trip_id = ?'
-        );
-        foreach ($updates as $u) {
-            $upd->execute([$u['date'], $u['sort'], $u['id'], $tripId]);
+        if ($sectionsReady) {
+            $upd = $pdo->prepare(
+                'UPDATE trip_items SET item_date = ?, section_id = ?, sort_order = ? WHERE id = ? AND trip_id = ?'
+            );
+            foreach ($updates as $u) {
+                $upd->execute([$u['date'], $u['section_id'], $u['sort'], $u['id'], $tripId]);
+            }
+        } else {
+            $upd = $pdo->prepare(
+                'UPDATE trip_items SET item_date = ?, sort_order = ? WHERE id = ? AND trip_id = ?'
+            );
+            foreach ($updates as $u) {
+                $upd->execute([$u['date'], $u['sort'], $u['id'], $tripId]);
+            }
         }
         $pdo->commit();
     } catch (Throwable $e) {

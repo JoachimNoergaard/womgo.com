@@ -1,12 +1,16 @@
 # Local configuration with secrets (use config.example.php as a template)
 config.php
 
-# User-uploaded files
-/uploads/
+# User-uploaded files (any uploads/ directory, at any depth)
+uploads/
 
 # Logs
 *.log
 cron/womgo-digest.log
+cron/womgo-rating-reminder.log
+
+# Cached ECB exchange rates
+/var/
 
 # OS / editor cruft
 .DS_Store

@@ -65,7 +65,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'email' => $existing['email'],
                             'return' => $return,
                         ];
-                        $loginHref = 'login.php?return=' . rawurlencode($return);
+                        $loginHref = 'landing.php?return=' . rawurlencode($return);
                         header('Location: ' . $loginHref, true, 303);
                         exit;
                     }
@@ -128,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $returnQ = htmlspecialchars(rawurlencode($return), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-$loginHref = 'login.php?return=' . rawurlencode($return);
+$loginHref = 'landing.php?return=' . rawurlencode($return);
 if ($formEmail !== '') {
     $loginHref .= '&email=' . rawurlencode($formEmail);
 }

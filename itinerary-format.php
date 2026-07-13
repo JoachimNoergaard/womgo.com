@@ -11,6 +11,7 @@ header('Content-Type: text/plain; charset=utf-8');
 
 $types = implode(', ', womgo_item_types());
 $modes = implode(', ', womgo_transport_modes());
+$currencies = implode(', ', womgo_price_currencies());
 
 echo <<<TXT
 womgo itinerary import format
@@ -31,6 +32,8 @@ transport_mode   Required when type is "transport". One of: {$modes}.
 flight_number    For flights, e.g. DE6632.
 location         Address or place name.
 notes            Free-text notes.
+price_amount     Optional price as a number, e.g. 49.50.
+price_currency   Optional ISO currency code when price_amount is set. One of: {$currencies}.
 
 Rules
 -----

@@ -1,0 +1,7 @@
+# Static assets are referenced with ?v=<filemtime> in HTML. Allow long-lived
+# browser cache for each versioned URL; a changed file gets a new URL.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(css|js|png|gif|webp|svg|ico|woff2?)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+</IfModule>

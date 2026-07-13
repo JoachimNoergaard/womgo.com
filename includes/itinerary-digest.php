@@ -166,9 +166,16 @@ function womgo_digest_mark_sent(PDO $pdo, string $userId, string $tripId, string
     )->execute([$userId, $tripId, $digestDate]);
 }
 
-function womgo_trip_public_url(string $tripId): string
+function womgo_trip_public_url(string $tripId, ?string $focusDateYmd = null): string
 {
-    return womgo_public_base_url() . '/trip.php?id=' . rawurlencode($tripId);
+    $url = womgo_public_base_url() . '/trip.php?id=' . rawurlencode($tripId);
+    if ($focusDateYmd !== null && $focusDateYmd !== ''
+        && preg_match('/^\d{4}-\d{2}-\d{2}$/', $focusDateYmd) === 1) {
+        $url .= '&date=' . rawurlencode($focusDateYmd)
+            . '#itinerary-day-' . rawurlencode($focusDateYmd);
+    }
+
+    return $url;
 }
 
 function womgo_digest_unsubscribe_token(string $userId, string $tripId): string

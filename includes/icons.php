@@ -59,7 +59,9 @@ function womgo_brand_logo_html(string $context = 'header'): string
     $height = $context === 'auth' ? 44 : 32;
     $width = (int) round($height * 316 / 301);
 
-    $src = function_exists('womgo_web_href') ? womgo_web_href('assets/icons/womgo.png') : 'assets/icons/womgo.png';
+    $src = function_exists('womgo_asset_href')
+        ? womgo_asset_href('assets/icons/womgo.png')
+        : (function_exists('womgo_web_href') ? womgo_web_href('assets/icons/womgo.png') : 'assets/icons/womgo.png');
 
     return '<img src="' . htmlspecialchars($src, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" alt="womgo" class="' . $class . '"'
         . ' width="' . $width . '" height="' . $height . '" decoding="async">';
@@ -95,10 +97,12 @@ function womgo_brand_lockup_html(string $context = 'header'): string
  */
 function womgo_render_favicon_links(): void
 {
-    $base = function_exists('womgo_web_href') ? static fn (string $p): string => womgo_web_href($p) : static fn (string $p): string => $p;
-    echo '<link rel="icon" href="' . htmlspecialchars($base('assets/icons/favicon.ico'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" sizes="any">' . "\n";
-    echo '<link rel="icon" type="image/png" sizes="32x32" href="' . htmlspecialchars($base('assets/icons/favicon-32x32.png'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . "\n";
-    echo '<link rel="icon" type="image/png" sizes="16x16" href="' . htmlspecialchars($base('assets/icons/favicon-16x16.png'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . "\n";
+    $asset = function_exists('womgo_asset_href')
+        ? static fn (string $p): string => womgo_asset_href($p)
+        : (function_exists('womgo_web_href') ? static fn (string $p): string => womgo_web_href($p) : static fn (string $p): string => $p);
+    echo '<link rel="icon" href="' . htmlspecialchars($asset('assets/icons/favicon.ico'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" sizes="any">' . "\n";
+    echo '<link rel="icon" type="image/png" sizes="32x32" href="' . htmlspecialchars($asset('assets/icons/favicon-32x32.png'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . "\n";
+    echo '<link rel="icon" type="image/png" sizes="16x16" href="' . htmlspecialchars($asset('assets/icons/favicon-16x16.png'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">' . "\n";
     womgo_render_home_screen_icon_links();
 }
 
@@ -107,10 +111,13 @@ function womgo_render_favicon_links(): void
  */
 function womgo_render_home_screen_icon_links(): void
 {
-    $base = function_exists('womgo_web_href') ? static fn (string $p): string => womgo_web_href($p) : static fn (string $p): string => $p;
+    $asset = function_exists('womgo_asset_href')
+        ? static fn (string $p): string => womgo_asset_href($p)
+        : (function_exists('womgo_web_href') ? static fn (string $p): string => womgo_web_href($p) : static fn (string $p): string => $p);
     $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-    echo '<link rel="apple-touch-icon" href="' . $h($base('assets/icons/apple-touch-icon.png')) . '">' . "\n";
+    echo '<link rel="apple-touch-icon" href="' . $h($asset('assets/icons/apple-touch-icon.png')) . '">' . "\n";
+    echo '<meta name="apple-mobile-web-app-capable" content="yes">' . "\n";
     echo '<meta name="apple-mobile-web-app-title" content="womgo">' . "\n";
     echo '<meta name="application-name" content="womgo">' . "\n";
-    echo '<link rel="manifest" href="' . $h($base('assets/icons/site.webmanifest')) . '">' . "\n";
+    echo '<link rel="manifest" href="' . $h($asset('assets/icons/site.webmanifest.php')) . '">' . "\n";
 }

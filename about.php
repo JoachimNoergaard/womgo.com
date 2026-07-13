@@ -11,6 +11,7 @@ $user = womgo_current_user_row($pdo);
 womgo_layout_start([
     'title' => womgo_t('about.title'),
     'brandWordmark' => true,
+    'guestNavMenu' => $user === null,
 ]);
 ?>
 <div class="about-page">
@@ -33,7 +34,7 @@ womgo_layout_start([
         </div>
         <?php } else { ?>
         <div class="btn-row about-actions">
-            <a class="btn" href="login.php?return=<?php echo womgo_h(rawurlencode('index.php')); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
+            <a class="btn" href="landing.php?return=<?php echo womgo_h(rawurlencode('index.php')); ?>"><?php echo womgo_te('nav.sign_in'); ?></a>
             <a class="btn secondary" href="register.php"><?php echo womgo_te('nav.create_account'); ?></a>
         </div>
         <?php } ?>

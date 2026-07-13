@@ -7,11 +7,13 @@ require_once __DIR__ . '/includes/layout.php';
 require_once __DIR__ . '/includes/trips.php';
 require_once __DIR__ . '/includes/uploads.php';
 require_once __DIR__ . '/includes/itinerary-digest.php';
+require_once __DIR__ . '/includes/rating-reminder.php';
+require_once __DIR__ . '/includes/settle-link.php';
 
 $pdo = womgo_pdo();
 $user = womgo_current_user_row($pdo);
 if ($user === null) {
-    header('Location: login.php', true, 303);
+    header('Location: landing.php', true, 303);
     exit;
 }
 
@@ -60,6 +62,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $memberOk = womgo_t('tripedit.member_added');
         }
+        if ($addResult['error'] === null) {
+            // Mirror the new participant into the linked Settle group, if any.
+            womgo_settle_sync_trip_participants($pdo, $existing);
+        }
         $participants = womgo_list_trip_participants($pdo, $existing['id']);
     } elseif ($action === 'remove_member' && $existing !== null) {
         $removeId = womgo_parse_uuid_param($_POST['member_user_id'] ?? '');
@@ -85,19 +91,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         if ($isParticipant) {
-            $optIn = (string) ($_POST['digest_opt'] ?? 'in') !== 'out';
+            $digestOptIn = (string) ($_POST['digest_opt'] ?? 'in') !== 'out';
+            $ratingReminderOptIn = (string) ($_POST['rating_reminder_opt'] ?? 'in') !== 'out';
             try {
-                if ($optIn) {
+                if ($digestOptIn) {
                     womgo_digest_opt_in($pdo, $notifUserId, $existing['id']);
                 } else {
                     womgo_digest_opt_out($pdo, $notifUserId, $existing['id']);
                 }
+                if ($ratingReminderOptIn) {
+                    womgo_rating_reminder_opt_in($pdo, $notifUserId, $existing['id']);
+                } else {
+                    womgo_rating_reminder_opt_out($pdo, $notifUserId, $existing['id']);
+                }
             } catch (PDOException $e) {
-                // Opt-out table missing or unavailable; ignore so the page still loads.
+                // Opt-out tables missing or unavailable; ignore so the page still loads.
             }
         }
         header('Location: trip-edit.php?id=' . rawurlencode($existing['id']) . '#participants', true, 303);
         exit;
+    } elseif ($action === 'create_settle_group' && $existing !== null) {
+        $link1Set = trim((string) ($existing['custom_link_url'] ?? '')) !== '';
+        $link2Set = trim((string) ($existing['custom_link_2_url'] ?? '')) !== '';
+        if ($link1Set && $link2Set) {
+            $error = womgo_t('tripedit.settle_err_no_slot');
+        } elseif (!womgo_settle_available()) {
+            $error = womgo_t('tripedit.settle_err_unavailable');
+        } else {
+            $groupId = womgo_settle_create_group_for_trip($pdo, $existing);
+            if ($groupId === null) {
+                $error = womgo_t('tripedit.settle_err_create');
+            } else {
+                $settleUrl = womgo_settle_group_url($groupId);
+                $settleLabel = mb_substr(womgo_t('tripedit.settle_link_label'), 0, 80);
+                if (!$link1Set) {
+                    $pdo->prepare('UPDATE trips SET custom_link_label = ?, custom_link_url = ? WHERE id = ?')
+                        ->execute([$settleLabel, $settleUrl, $existing['id']]);
+                } else {
+                    $pdo->prepare('UPDATE trips SET custom_link_2_label = ?, custom_link_2_url = ? WHERE id = ?')
+                        ->execute([$settleLabel, $settleUrl, $existing['id']]);
+                }
+                header('Location: trip-edit.php?id=' . rawurlencode($existing['id']) . '#customLinks', true, 303);
+                exit;
+            }
+        }
     }
 
     if ($action !== 'save') {
@@ -234,7 +271,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             }
 
-            header('Location: trip.php?id=' . rawurlencode($savedTripId), true, 303);
+            header('Location: ' . womgo_trip_page_href($savedTripId, ['offlineRefresh' => true]), true, 303);
             exit;
         }
     }
@@ -269,13 +306,15 @@ if ($existing !== null) {
     }
 }
 
-// Per-participant "tomorrow's plan" opt-out status (default is opted in).
+// Per-participant email opt-out status (default is opted in).
 $digestOptOutByUser = [];
+$ratingReminderOptOutByUser = [];
 if ($existing !== null) {
     foreach ($participants as $p) {
         $uid = (string) ($p['user_id'] ?? '');
         if ($uid !== '' && ($p['status'] ?? 'active') === 'active' && !isset($digestOptOutByUser[$uid])) {
             $digestOptOutByUser[$uid] = womgo_digest_user_opted_out($pdo, $uid, $existing['id']);
+            $ratingReminderOptOutByUser[$uid] = womgo_rating_reminder_user_opted_out($pdo, $uid, $existing['id']);
         }
     }
 }
@@ -296,10 +335,23 @@ if ($showCustomLink2) {
 }
 $showCustomLinkAdd = !$showCustomLink1 || !$showCustomLink2;
 
+// Settle expense-splitting group: shown for saved trips whenever a custom-link
+// slot is free (even if the other slot already links to a Settle group).
+$savedLink1Set = $isEditing && trim((string) ($existing['custom_link_url'] ?? '')) !== '';
+$savedLink2Set = $isEditing && trim((string) ($existing['custom_link_2_url'] ?? '')) !== '';
+$hasSettleGroupLink = $isEditing && (
+    womgo_settle_url_is_group((string) ($existing['custom_link_url'] ?? ''))
+    || womgo_settle_url_is_group((string) ($existing['custom_link_2_url'] ?? ''))
+);
+$showSettleGroupBtn = $isEditing
+    && womgo_settle_available()
+    && (!$savedLink1Set || !$savedLink2Set);
+
 womgo_layout_start([
     'title' => $pageTitle,
     'brandWordmark' => true,
     'brandWatermark' => true,
+    'dataTripId' => $isEditing ? (string) $existing['id'] : '',
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
@@ -319,7 +371,7 @@ womgo_layout_start([
 } ?>
 
 <div class="card card-lg">
-    <form class="trip-edit-form" method="post" action="trip-edit.php<?php echo $isEditing ? '?id=' . womgo_h(rawurlencode($existing['id'])) : ''; ?>" novalidate enctype="multipart/form-data">
+    <form class="trip-edit-form" id="trip-edit-form" method="post" action="trip-edit.php<?php echo $isEditing ? '?id=' . womgo_h(rawurlencode($existing['id'])) : ''; ?>" novalidate enctype="multipart/form-data">
         <div class="field">
             <label for="name"><?php echo womgo_te('tripedit.name'); ?></label>
             <input type="text" id="name" name="name" required maxlength="160"
@@ -336,7 +388,7 @@ womgo_layout_start([
             ?>
             <?php if ($showExistingImage) { ?>
                 <div class="trip-edit-image-preview" id="tripEditImagePreview">
-                    <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . rawurlencode($existing['id'])); ?>"
+                    <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . rawurlencode($existing['id']) . '&v=' . substr(md5((string) ($existingImagePath ?? '')), 0, 10)); ?>"
                          alt="<?php echo womgo_te('tripedit.image'); ?>">
                     <div class="trip-edit-image-actions">
                         <button type="button" class="trip-edit-image-btn" id="tripEditImageEdit"
@@ -408,7 +460,7 @@ womgo_layout_start([
             <textarea id="description" name="description" rows="4"
                 placeholder="<?php echo womgo_te('tripedit.description_ph'); ?>"><?php echo womgo_h($formDescription); ?></textarea>
         </div>
-        <div class="trip-edit-custom-links">
+        <div class="trip-edit-custom-links" id="customLinks">
             <h2 class="section-title" style="margin-top:0.5rem"><?php echo womgo_te('tripedit.custom_links'); ?></h2>
             <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_te('tripedit.custom_links_hint'); ?></p>
 
@@ -447,13 +499,31 @@ womgo_layout_start([
                     <?php echo $showCustomLink1 ? womgo_te('tripedit.add_another_link') : womgo_te('tripedit.add_link'); ?>
                 </button>
             </p>
+            <?php if ($showSettleGroupBtn) { ?>
+            <p class="trip-edit-custom-link-add-wrap">
+                <button type="submit" form="tripSettleGroupForm" class="trip-edit-custom-link-add">
+                    <?php echo womgo_te('tripedit.settle_create_btn'); ?>
+                </button>
+            </p>
+            <?php } elseif ($hasSettleGroupLink) { ?>
+            <p class="hint trip-edit-settle-linked" style="margin:0.75rem 0 0"><?php echo womgo_te('tripedit.settle_linked_note'); ?></p>
+            <?php } ?>
         </div>
         <div class="btn-row trip-edit-submit">
-            <button class="btn" type="submit"><?php echo $isEditing ? womgo_te('tripedit.save_changes') : womgo_te('tripedit.create_trip'); ?></button>
+            <button class="btn" type="submit" id="trip-edit-save-btn"
+                data-shortcut-title="<?php echo womgo_h(womgo_t('itemedit.save_shortcut')); ?>"><?php echo $isEditing ? womgo_te('tripedit.save_changes') : womgo_te('tripedit.create_trip'); ?></button>
             <a class="btn secondary" href="<?php echo $isEditing ? 'trip.php?id=' . womgo_h(rawurlencode($existing['id'])) : 'index.php'; ?>"><?php echo womgo_te('common.cancel'); ?></a>
         </div>
     </form>
 </div>
+
+<?php if ($showSettleGroupBtn) { ?>
+<form method="post" id="tripSettleGroupForm"
+      action="trip-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>#customLinks"
+      onsubmit="return confirm(<?php echo womgo_h(json_encode(womgo_t('tripedit.settle_confirm'), JSON_UNESCAPED_UNICODE)); ?>);">
+    <input type="hidden" name="trip_action" value="create_settle_group">
+</form>
+<?php } ?>
 
 <?php if ($isEditing && is_string($existingImagePath) && $existingImagePath !== '') { ?>
 <script>
@@ -674,6 +744,7 @@ womgo_layout_start([
             $label = $m['name'] !== '' ? $m['name'] : $m['email'];
             $memberUserId = (string) ($m['user_id'] ?? '');
             $memberOptedOut = $memberUserId !== '' && !empty($digestOptOutByUser[$memberUserId]);
+            $memberRatingOptedOut = $memberUserId !== '' && !empty($ratingReminderOptOutByUser[$memberUserId]);
             $rowRole = $isOwnerRow ? 'owner' : ($isPending ? 'pending' : 'active');
             ?>
         <li>
@@ -684,6 +755,7 @@ womgo_layout_start([
                     data-user-id="<?php echo womgo_h($memberUserId); ?>"
                     data-invite-id="<?php echo (int) ($m['invite_id'] ?? 0); ?>"
                     data-opted-out="<?php echo $memberOptedOut ? '1' : '0'; ?>"
+                    data-rating-opted-out="<?php echo $memberRatingOptedOut ? '1' : '0'; ?>"
                     aria-haspopup="dialog" aria-controls="tripMemberDialog">
                 <span class="trip-member-name">
                     <?php echo womgo_h($label); ?>
@@ -776,6 +848,7 @@ womgo_layout_start([
                 <p class="hint" style="margin:0 0 0.75rem"><?php echo womgo_t('tripedit.notif_choose', ['who' => '<span id="tripMemberWho">' . womgo_te('tripedit.this_participant') . '</span>']); ?></p>
                 <input type="hidden" name="trip_action" value="set_notifications">
                 <input type="hidden" name="notif_user_id" id="tripMemberNotifUserId" value="">
+                <p class="trip-notif-section-title"><?php echo womgo_te('tripedit.notif_digest_heading'); ?></p>
                 <label class="trip-notif-option">
                     <input type="radio" name="digest_opt" value="in" id="tripMemberNotifIn" checked>
                     <span><strong><?php echo womgo_te('tripedit.notif_in_title'); ?></strong><br>
@@ -785,6 +858,17 @@ womgo_layout_start([
                     <input type="radio" name="digest_opt" value="out" id="tripMemberNotifOut">
                     <span><strong><?php echo womgo_te('tripedit.notif_out_title'); ?></strong><br>
                         <span class="hint"><?php echo womgo_te('tripedit.notif_out_desc'); ?></span></span>
+                </label>
+                <p class="trip-notif-section-title" style="margin-top:1rem"><?php echo womgo_te('tripedit.notif_rating_heading'); ?></p>
+                <label class="trip-notif-option">
+                    <input type="radio" name="rating_reminder_opt" value="in" id="tripMemberRatingIn" checked>
+                    <span><strong><?php echo womgo_te('tripedit.notif_rating_in_title'); ?></strong><br>
+                        <span class="hint"><?php echo womgo_te('tripedit.notif_rating_in_desc'); ?></span></span>
+                </label>
+                <label class="trip-notif-option">
+                    <input type="radio" name="rating_reminder_opt" value="out" id="tripMemberRatingOut">
+                    <span><strong><?php echo womgo_te('tripedit.notif_rating_out_title'); ?></strong><br>
+                        <span class="hint"><?php echo womgo_te('tripedit.notif_rating_out_desc'); ?></span></span>
                 </label>
                 <div class="btn-row" style="margin-top:1rem;justify-content:flex-end">
                     <button type="submit" class="btn"><?php echo womgo_te('tripedit.save_notifications'); ?></button>
@@ -813,6 +897,8 @@ womgo_layout_start([
         var notifUserId = document.getElementById('tripMemberNotifUserId');
         var inRadio = document.getElementById('tripMemberNotifIn');
         var outRadio = document.getElementById('tripMemberNotifOut');
+        var ratingInRadio = document.getElementById('tripMemberRatingIn');
+        var ratingOutRadio = document.getElementById('tripMemberRatingOut');
         var removeForm = document.getElementById('tripMemberRemoveForm');
         var removeAction = document.getElementById('tripMemberRemoveAction');
         var removeUserId = document.getElementById('tripMemberRemoveUserId');
@@ -835,6 +921,7 @@ womgo_layout_start([
                 var userId = btn.getAttribute('data-user-id') || '';
                 var inviteId = btn.getAttribute('data-invite-id') || '0';
                 var optedOut = btn.getAttribute('data-opted-out') === '1';
+                var ratingOptedOut = btn.getAttribute('data-rating-opted-out') === '1';
 
                 if (titleEl) { titleEl.textContent = name; }
                 if (emailEl) { emailEl.textContent = email; }
@@ -852,6 +939,8 @@ womgo_layout_start([
                     if (whoEl) { whoEl.textContent = name; }
                     if (inRadio) { inRadio.checked = !optedOut; }
                     if (outRadio) { outRadio.checked = optedOut; }
+                    if (ratingInRadio) { ratingInRadio.checked = !ratingOptedOut; }
+                    if (ratingOutRadio) { ratingOutRadio.checked = ratingOptedOut; }
                 }
 
                 // Remove: everyone except the owner.
@@ -895,5 +984,34 @@ womgo_layout_start([
 <?php }
 
 ?>
+<script>
+(function () {
+    var form = document.getElementById('trip-edit-form');
+    var saveBtn = document.getElementById('trip-edit-save-btn');
+    if (!form) {
+        return;
+    }
+    if (saveBtn) {
+        var shortcutTpl = saveBtn.getAttribute('data-shortcut-title') || '';
+        var modKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘' : 'Ctrl';
+        saveBtn.title = shortcutTpl.replace('{key}', modKey);
+    }
+    document.addEventListener('keydown', function (ev) {
+        if (!(ev.ctrlKey || ev.metaKey) || (ev.key !== 's' && ev.key !== 'S')) {
+            return;
+        }
+        var openDialog = document.querySelector('dialog[open]');
+        if (openDialog && openDialog.contains(document.activeElement)) {
+            return;
+        }
+        ev.preventDefault();
+        if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit(saveBtn || undefined);
+        } else {
+            form.submit();
+        }
+    });
+})();
+</script>
 <?php
-womgo_layout_end(['scripts' => ['assets/attachment-view.js']]);
+womgo_layout_end(['scripts' => ['assets/attachment-view.js', 'assets/offline-edit-flag.js']]);

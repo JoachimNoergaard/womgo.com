@@ -9,7 +9,7 @@ require_once __DIR__ . '/includes/trips.php';
 $pdo = womgo_pdo();
 $user = womgo_current_user_row($pdo);
 if ($user === null) {
-    header('Location: login.php', true, 303);
+    header('Location: landing.php', true, 303);
     exit;
 }
 
@@ -66,11 +66,11 @@ if (!$schemaReady) { ?>
         $hasImage = is_string($t['image_path'] ?? null) && (string) $t['image_path'] !== '';
         $isShared = empty($t['is_owner']);
         ?>
-    <li class="trip-card">
+    <li class="trip-card<?php echo $hasImage ? ' trip-card--image' : ''; ?>">
         <a href="trip.php?id=<?php echo $idQ; ?>">
             <span class="trip-card-banner<?php echo $hasImage ? ' trip-card-banner--image' : ''; ?>" aria-hidden="true">
                 <?php if ($hasImage) { ?>
-                <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . $idQ); ?>"
+                <img src="<?php echo womgo_h('file.php?kind=trip_image&trip=' . $idQ . '&v=' . substr(md5((string) ($t['image_path'] ?? '')), 0, 10)); ?>"
                      alt="" width="800" height="120" loading="lazy" decoding="async">
                 <?php } ?>
             </span>

@@ -107,9 +107,12 @@ function womgo_store_uploaded_file(array $file, string $subdir): array
 }
 
 const WOMGO_TRIP_COVER_MAX_WIDTH = 1024;
+const WOMGO_TRIP_COVER_ASPECT_W = 16;
+const WOMGO_TRIP_COVER_ASPECT_H = 9;
 
 /**
- * Store a trip cover image, scaled to at most WOMGO_TRIP_COVER_MAX_WIDTH px wide.
+ * Store a trip cover image: normalize EXIF orientation, center-crop portrait
+ * photos to a landscape aspect ratio, then scale to max width.
  *
  * @return array{rel_path:string, original_name:string, mime:?string, size:?int}
  */
@@ -117,13 +120,13 @@ function womgo_store_trip_cover_image(array $file): array
 {
     $stored = womgo_store_uploaded_file($file, 'trip-images');
     $absPath = dirname(__DIR__) . '/' . $stored['rel_path'];
-    $scaled = womgo_scale_image_file_to_max_width($absPath, WOMGO_TRIP_COVER_MAX_WIDTH);
-    if ($scaled !== null) {
-        if (array_key_exists('mime', $scaled)) {
-            $stored['mime'] = $scaled['mime'];
+    $processed = womgo_process_trip_cover_file($absPath, WOMGO_TRIP_COVER_MAX_WIDTH);
+    if ($processed !== null) {
+        if (array_key_exists('mime', $processed)) {
+            $stored['mime'] = $processed['mime'];
         }
-        if (array_key_exists('size', $scaled)) {
-            $stored['size'] = $scaled['size'];
+        if (array_key_exists('size', $processed)) {
+            $stored['size'] = $processed['size'];
         }
     }
 
@@ -131,24 +134,16 @@ function womgo_store_trip_cover_image(array $file): array
 }
 
 /**
- * Scale an image file in place when wider than $maxWidth (GD). Returns new mime/size, or null if unchanged.
- *
- * @return array{mime:?string,size:?int}|null
+ * @return array{0:GdImage,1:int}|null Image handle and IMAGETYPE_* constant.
  */
-function womgo_scale_image_file_to_max_width(string $absPath, int $maxWidth): ?array
+function womgo_image_load_from_file(string $absPath): ?array
 {
-    if ($maxWidth < 1 || !is_file($absPath) || !function_exists('imagecreatefromjpeg')) {
+    if (!is_file($absPath) || !function_exists('imagecreatefromjpeg')) {
         return null;
     }
 
     $info = @getimagesize($absPath);
     if ($info === false) {
-        return null;
-    }
-
-    $width = (int) $info[0];
-    $height = (int) $info[1];
-    if ($width <= $maxWidth || $width < 1 || $height < 1) {
         return null;
     }
 
@@ -164,13 +159,87 @@ function womgo_scale_image_file_to_max_width(string $absPath, int $maxWidth): ?a
         return null;
     }
 
-    $newWidth = $maxWidth;
-    $newHeight = (int) round($height * ($maxWidth / $width));
-    $dst = imagecreatetruecolor($newWidth, $newHeight);
-    if ($dst === false) {
-        imagedestroy($src);
+    return [$src, $type];
+}
 
-        return null;
+function womgo_image_read_exif_orientation(string $absPath): int
+{
+    if (!function_exists('exif_read_data')) {
+        return 1;
+    }
+    try {
+        $exif = @exif_read_data($absPath);
+        if (!is_array($exif)) {
+            return 1;
+        }
+
+        return max(1, min(8, (int) ($exif['Orientation'] ?? 1)));
+    } catch (Throwable) {
+        return 1;
+    }
+}
+
+function womgo_image_apply_exif_orientation(GdImage $img, int $orientation): GdImage
+{
+    if ($orientation === 1 || !function_exists('imagerotate')) {
+        return $img;
+    }
+
+    $result = $img;
+    switch ($orientation) {
+        case 2:
+            imageflip($result, IMG_FLIP_HORIZONTAL);
+            break;
+        case 3:
+            $rotated = imagerotate($result, 180, 0);
+            if ($rotated !== false) {
+                imagedestroy($result);
+                $result = $rotated;
+            }
+            break;
+        case 4:
+            imageflip($result, IMG_FLIP_VERTICAL);
+            break;
+        case 5:
+            imageflip($result, IMG_FLIP_HORIZONTAL);
+            $rotated = imagerotate($result, -90, 0);
+            if ($rotated !== false) {
+                imagedestroy($result);
+                $result = $rotated;
+            }
+            break;
+        case 6:
+            $rotated = imagerotate($result, -90, 0);
+            if ($rotated !== false) {
+                imagedestroy($result);
+                $result = $rotated;
+            }
+            break;
+        case 7:
+            imageflip($result, IMG_FLIP_HORIZONTAL);
+            $rotated = imagerotate($result, 90, 0);
+            if ($rotated !== false) {
+                imagedestroy($result);
+                $result = $rotated;
+            }
+            break;
+        case 8:
+            $rotated = imagerotate($result, 90, 0);
+            if ($rotated !== false) {
+                imagedestroy($result);
+                $result = $rotated;
+            }
+            break;
+    }
+
+    return $result;
+}
+
+function womgo_image_prepare_truecolor(int $width, int $height, int $type): GdImage|false
+{
+    $dst = imagecreatetruecolor($width, $height);
+    if ($dst === false) {
+        return false;
     }
 
     if ($type === IMAGETYPE_PNG || $type === IMAGETYPE_GIF) {
@@ -178,26 +247,106 @@ function womgo_scale_image_file_to_max_width(string $absPath, int $maxWidth): ?a
         imagesavealpha($dst, true);
         $transparent = imagecolorallocatealpha($dst, 0, 0, 0, 127);
         if ($transparent !== false) {
-            imagefilledrectangle($dst, 0, 0, $newWidth, $newHeight, $transparent);
+            imagefilledrectangle($dst, 0, 0, $width, $height, $transparent);
         }
     }
 
-    if (!imagecopyresampled($dst, $src, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height)) {
-        imagedestroy($src);
-        imagedestroy($dst);
+    return $dst;
+}
 
-        return null;
+/**
+ * Center-crop to the given aspect ratio (width:height).
+ */
+function womgo_image_center_crop_to_aspect(GdImage $src, int $type, float $aspectW, float $aspectH): GdImage
+{
+    $width = imagesx($src);
+    $height = imagesy($src);
+    if ($width < 1 || $height < 1) {
+        return $src;
     }
+
+    $targetRatio = $aspectW / $aspectH;
+    $currentRatio = $width / $height;
+
+    if (abs($currentRatio - $targetRatio) < 0.001) {
+        return $src;
+    }
+
+    if ($currentRatio > $targetRatio) {
+        $cropH = $height;
+        $cropW = (int) round($height * $targetRatio);
+    } else {
+        $cropW = $width;
+        $cropH = (int) round($width / $targetRatio);
+    }
+
+    $srcX = (int) floor(($width - $cropW) / 2);
+    $srcY = (int) floor(($height - $cropH) / 2);
+
+    if (function_exists('imagecrop')) {
+        $cropped = imagecrop($src, [
+            'x' => $srcX,
+            'y' => $srcY,
+            'width' => $cropW,
+            'height' => $cropH,
+        ]);
+        if ($cropped !== false) {
+            imagedestroy($src);
+
+            return $cropped;
+        }
+    }
+
+    $dst = womgo_image_prepare_truecolor($cropW, $cropH, $type);
+    if ($dst === false) {
+        return $src;
+    }
+
+    imagecopy($dst, $src, 0, 0, $srcX, $srcY, $cropW, $cropH);
     imagedestroy($src);
 
+    return $dst;
+}
+
+function womgo_image_scale_to_max_width(GdImage $src, int $type, int $maxWidth): GdImage
+{
+    $width = imagesx($src);
+    $height = imagesy($src);
+    if ($width <= $maxWidth || $width < 1 || $height < 1) {
+        return $src;
+    }
+
+    $newWidth = $maxWidth;
+    $newHeight = (int) round($height * ($maxWidth / $width));
+    $dst = womgo_image_prepare_truecolor($newWidth, $newHeight, $type);
+    if ($dst === false) {
+        return $src;
+    }
+
+    if (!imagecopyresampled($dst, $src, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height)) {
+        imagedestroy($dst);
+
+        return $src;
+    }
+
+    imagedestroy($src);
+
+    return $dst;
+}
+
+/**
+ * @return array{mime:?string,size:?int}|null
+ */
+function womgo_image_save_to_file(GdImage $img, string $absPath, int $type): ?array
+{
     $saved = match ($type) {
-        IMAGETYPE_JPEG => imagejpeg($dst, $absPath, 85),
-        IMAGETYPE_PNG => imagepng($dst, $absPath, 6),
-        IMAGETYPE_GIF => imagegif($dst, $absPath),
-        IMAGETYPE_WEBP => function_exists('imagewebp') ? imagewebp($dst, $absPath, 85) : false,
+        IMAGETYPE_JPEG => imagejpeg($img, $absPath, 85),
+        IMAGETYPE_PNG => imagepng($img, $absPath, 6),
+        IMAGETYPE_GIF => imagegif($img, $absPath),
+        IMAGETYPE_WEBP => function_exists('imagewebp') ? imagewebp($img, $absPath, 85) : false,
         default => false,
     };
-    imagedestroy($dst);
+    imagedestroy($img);
 
     if (!$saved) {
         return null;
@@ -218,6 +367,77 @@ function womgo_scale_image_file_to_max_width(string $absPath, int $maxWidth): ?a
         'mime' => $mime,
         'size' => $fileSize !== false ? (int) $fileSize : null,
     ];
+}
+
+/**
+ * Normalize orientation, crop portrait covers to landscape, scale to max width.
+ *
+ * @return array{mime:?string,size:?int}|null
+ */
+function womgo_process_trip_cover_file(string $absPath, int $maxWidth): ?array
+{
+    if ($maxWidth < 1) {
+        return null;
+    }
+
+    $loaded = womgo_image_load_from_file($absPath);
+    if ($loaded === null) {
+        return null;
+    }
+
+    [$img, $type] = $loaded;
+    $orientation = womgo_image_read_exif_orientation($absPath);
+    $img = womgo_image_apply_exif_orientation($img, $orientation);
+
+    $width = imagesx($img);
+    $height = imagesy($img);
+    if ($width < 1 || $height < 1) {
+        imagedestroy($img);
+
+        return null;
+    }
+
+    if ($height > $width) {
+        $img = womgo_image_center_crop_to_aspect(
+            $img,
+            $type,
+            (float) WOMGO_TRIP_COVER_ASPECT_W,
+            (float) WOMGO_TRIP_COVER_ASPECT_H
+        );
+    }
+
+    $img = womgo_image_scale_to_max_width($img, $type, $maxWidth);
+
+    return womgo_image_save_to_file($img, $absPath, $type);
+}
+
+/**
+ * Scale an image file in place when wider than $maxWidth (GD). Returns new mime/size, or null if unchanged.
+ *
+ * @return array{mime:?string,size:?int}|null
+ */
+function womgo_scale_image_file_to_max_width(string $absPath, int $maxWidth): ?array
+{
+    if ($maxWidth < 1 || !is_file($absPath) || !function_exists('imagecreatefromjpeg')) {
+        return null;
+    }
+
+    $loaded = womgo_image_load_from_file($absPath);
+    if ($loaded === null) {
+        return null;
+    }
+
+    [$src, $type] = $loaded;
+    $width = imagesx($src);
+    if ($width <= $maxWidth) {
+        imagedestroy($src);
+
+        return null;
+    }
+
+    $img = womgo_image_scale_to_max_width($src, $type, $maxWidth);
+
+    return womgo_image_save_to_file($img, $absPath, $type);
 }
 
 function womgo_unlink_upload_rel_path(string $relPath): void
@@ -344,7 +564,7 @@ function womgo_attachment_view_meta(?string $mime, ?string $filename = null): ar
     return [
         'kind' => $kind,
         'inline' => $kind !== 'download',
-        'target_blank' => $kind === 'browser',
+        'target_blank' => false,
     ];
 }
 

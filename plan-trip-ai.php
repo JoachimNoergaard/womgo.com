@@ -9,7 +9,7 @@ require_once __DIR__ . '/includes/trips.php';
 $pdo = womgo_pdo();
 $user = womgo_current_user_row($pdo);
 if ($user === null) {
-    header('Location: login.php?return=' . rawurlencode('plan-trip-ai.php'), true, 303);
+    header('Location: landing.php?return=' . rawurlencode('plan-trip-ai.php'), true, 303);
     exit;
 }
 
@@ -128,6 +128,7 @@ womgo_layout_start([
         </div>
 
         <div class="btn-row" style="margin-top:0.5rem">
+            <span class="btn-row-hint"><?php echo womgo_te('planai.q_submit_hint'); ?></span>
             <button class="btn" type="submit"><?php echo womgo_te('planai.q_submit'); ?></button>
             <a class="btn secondary" href="index.php"><?php echo womgo_te('common.cancel'); ?></a>
         </div>

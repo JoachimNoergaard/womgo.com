@@ -10,7 +10,7 @@ require_once __DIR__ . '/includes/uploads.php';
 $pdo = womgo_pdo();
 $user = womgo_current_user_row($pdo);
 if ($user === null) {
-    header('Location: login.php', true, 303);
+    header('Location: landing.php', true, 303);
     exit;
 }
 
@@ -37,30 +37,51 @@ if ($itemId !== null) {
 }
 
 $prefillDate = null;
+$prefillSection = null;
 if ($existing === null) {
     $rawPrefill = (string) ($_GET['date'] ?? '');
     if ($rawPrefill !== '') {
         $prefillDate = womgo_parse_date_input($rawPrefill);
     }
+    $rawSection = womgo_parse_uuid_param($_GET['section'] ?? '');
+    if ($rawSection !== null) {
+        $sec = womgo_get_itinerary_section($pdo, $rawSection);
+        if ($sec !== null && $sec['trip_id'] === $trip['id']) {
+            $prefillSection = $rawSection;
+        }
+    }
 }
 
-$formDate = $existing['item_date'] ?? ($prefillDate ?? ($trip['start_date'] ?? ''));
-$formEndDate = $existing['item_end_date'] ?? '';
-$formTime = $existing['item_time'] !== null ? substr((string) $existing['item_time'], 0, 5) : '';
-$formType = $existing['item_type'] ?? 'activity';
+$formDate = $existing !== null
+    ? ($existing['item_date'] ?? '')
+    : ($prefillDate ?? ($prefillSection === null ? ($trip['start_date'] ?? '') : ''));
+$formEndDate = $existing !== null ? ($existing['item_end_date'] ?? '') : '';
+$formTime = ($existing !== null && $existing['item_time'] !== null)
+    ? substr((string) $existing['item_time'], 0, 5)
+    : '';
+$formType = $existing !== null ? ($existing['item_type'] ?? 'activity') : 'activity';
 if ($existing === null && $formDate !== '' && $formEndDate === '' && womgo_normalize_item_type((string) $formType) === 'accommodation') {
     $autoEnd = womgo_date_add_days($formDate, 1);
     if ($autoEnd !== null) {
         $formEndDate = $autoEnd;
     }
 }
-$formTransportMode = $existing['transport_mode'] ?? '';
-$formFlightNumber = $existing['flight_number'] ?? '';
-$formTitle = $existing['title'] ?? '';
-$formLocation = $existing['location'] ?? '';
-$formWebsite = $existing['website'] ?? '';
-$formRating = $existing['rating'] ?? null;
-$formNotes = $existing['notes'] ?? '';
+$formTransportMode = $existing !== null ? ($existing['transport_mode'] ?? '') : '';
+$formFlightNumber = $existing !== null ? ($existing['flight_number'] ?? '') : '';
+$formTitle = $existing !== null ? ($existing['title'] ?? '') : '';
+$formLocation = $existing !== null ? ($existing['location'] ?? '') : '';
+$formWebsite = $existing !== null ? ($existing['website'] ?? '') : '';
+$formRating = $existing !== null ? ($existing['rating'] ?? null) : null;
+$formNotes = $existing !== null ? ($existing['notes'] ?? '') : '';
+$formPriceAmount = $existing !== null ? womgo_format_price_amount_for_input($existing['price_amount'] ?? null) : '';
+$formPriceCurrency = $existing !== null ? (string) ($existing['price_currency'] ?? '') : '';
+if ($formPriceCurrency === '') {
+    $formPriceCurrency = womgo_trip_last_price_currency(
+        $pdo,
+        $trip['id'],
+        $existing !== null ? $existing['id'] : null
+    ) ?? '';
+}
 $formInGoogleWallet = $existing !== null && !empty($existing['in_google_wallet']);
 $durationParts = womgo_duration_form_parts(
     $existing !== null ? ($existing['duration_minutes'] ?? null) : null
@@ -79,13 +100,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $pdo->prepare('DELETE FROM trip_items WHERE id = ? AND trip_id = ?')
             ->execute([$existing['id'], $trip['id']]);
-        header('Location: trip.php?id=' . rawurlencode($trip['id']), true, 303);
+        header('Location: ' . womgo_trip_page_href($trip['id'], ['offlineRefresh' => true]), true, 303);
         exit;
     }
 
     if ($action === 'rename_attachment' && $existing !== null) {
-        $attId = (int) ($_POST['attachment_id'] ?? 0);
-        if ($attId > 0) {
+        $attId = womgo_parse_uuid_param($_POST['attachment_id'] ?? '');
+        if ($attId !== null) {
             $att = womgo_get_attachment_with_owner($pdo, $attId);
             if ($att !== null
                 && $att['item_id'] === $existing['id']
@@ -108,9 +129,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (($action === 'delete_attachment' || isset($_POST['remove_attachment'])) && $existing !== null) {
         $attId = isset($_POST['remove_attachment'])
-            ? (int) $_POST['remove_attachment']
-            : (int) ($_POST['attachment_id'] ?? 0);
-        if ($attId > 0) {
+            ? womgo_parse_uuid_param((string) $_POST['remove_attachment'])
+            : womgo_parse_uuid_param($_POST['attachment_id'] ?? '');
+        if ($attId !== null) {
             $att = womgo_get_attachment_with_owner($pdo, $attId);
             if ($att !== null
                 && $att['item_id'] === $existing['id']
@@ -136,8 +157,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formLocation = trim((string) ($_POST['location'] ?? ''));
     $formWebsite = trim((string) ($_POST['website'] ?? ''));
     // Ratings are managed from the trip page; preserve any existing rating here.
-    $formRating = $existing['rating'] ?? null;
+    $formRating = $existing !== null ? ($existing['rating'] ?? null) : null;
     $formNotes = trim((string) ($_POST['notes'] ?? ''));
+    $formPriceAmount = trim((string) ($_POST['price_amount'] ?? ''));
+    $formPriceCurrency = trim((string) ($_POST['price_currency'] ?? ''));
     if (womgo_is_ios_client()) {
         $formInGoogleWallet = $existing !== null && !empty($existing['in_google_wallet']);
     } else {
@@ -145,6 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $formDurationHours = trim((string) ($_POST['duration_hours'] ?? ''));
     $formDurationMinutes = trim((string) ($_POST['duration_minutes'] ?? ''));
+    $formSectionId = trim((string) ($_POST['section_id'] ?? ''));
 
     if ($formTitle === '') {
         $error = womgo_t('itemedit.err_title');
@@ -185,6 +209,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = womgo_t('itemedit.err_website');
             }
         }
+        $priceNorm = ['amount' => null, 'currency' => null, 'error' => ''];
+        if ($error === '') {
+            $priceNorm = womgo_parse_item_price_input($formPriceAmount, $formPriceCurrency);
+            if ($priceNorm['error'] !== '') {
+                $error = $priceNorm['error'];
+            }
+        }
         $endDateNorm = null;
         if ($error === '' && $typeNorm === 'accommodation') {
             $endDateNorm = $formEndDate === '' ? null : womgo_parse_date_input($formEndDate);
@@ -210,58 +241,121 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($error === '') {
             $itemIdToAttach = $existing['id'] ?? null;
             $justAddedType = null;
+            $sectionNorm = null;
+            if (womgo_itinerary_sections_ready($pdo)) {
+                $parsedSection = womgo_parse_uuid_param($formSectionId);
+                if ($parsedSection !== null) {
+                    $sec = womgo_get_itinerary_section($pdo, $parsedSection);
+                    if ($sec !== null && $sec['trip_id'] === $trip['id']) {
+                        $sectionNorm = $parsedSection;
+                    }
+                } elseif ($existing !== null) {
+                    $existingSection = $existing['section_id'] ?? null;
+                    if (is_string($existingSection) && $existingSection !== '') {
+                        $sectionNorm = $existingSection;
+                    }
+                }
+            }
             if ($existing === null) {
                 $newId = womgo_uuid_v4();
                 $justAddedType = $typeNorm;
-                $maxSt = $pdo->prepare('SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_sort FROM trip_items WHERE trip_id = ?');
-                $maxSt->execute([$trip['id']]);
-                $nextSort = (int) ($maxSt->fetchColumn() ?: 0);
-                $pdo->prepare(
-                    'INSERT INTO trip_items (id, trip_id, item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, rating, notes, in_google_wallet, sort_order)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-                )->execute([
-                    $newId,
-                    $trip['id'],
-                    $dateNorm,
-                    $endDateNorm,
-                    $timeNorm,
-                    $durationNorm,
-                    $typeNorm,
-                    $typeNorm === 'transport' ? $transportModeNorm : null,
-                    $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
-                    mb_substr($formTitle, 0, 200),
-                    mb_substr($formLocation, 0, 200),
-                    $formRating,
-                    $formNotes === '' ? null : $formNotes,
-                    $formInGoogleWallet ? 1 : 0,
-                    $nextSort,
-                ]);
+                womgo_bump_trip_item_sort_orders_for_top_insert($pdo, $trip['id'], $dateNorm, $sectionNorm);
+                $nextSort = 0;
+                if (womgo_itinerary_sections_ready($pdo)) {
+                    $pdo->prepare(
+                        'INSERT INTO trip_items (id, trip_id, section_id, item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, rating, notes, in_google_wallet, sort_order)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    )->execute([
+                        $newId,
+                        $trip['id'],
+                        $sectionNorm,
+                        $dateNorm,
+                        $endDateNorm,
+                        $timeNorm,
+                        $durationNorm,
+                        $typeNorm,
+                        $typeNorm === 'transport' ? $transportModeNorm : null,
+                        $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
+                        mb_substr($formTitle, 0, 200),
+                        mb_substr($formLocation, 0, 200),
+                        $formRating,
+                        $formNotes === '' ? null : $formNotes,
+                        $formInGoogleWallet ? 1 : 0,
+                        $nextSort,
+                    ]);
+                } else {
+                    $pdo->prepare(
+                        'INSERT INTO trip_items (id, trip_id, item_date, item_end_date, item_time, duration_minutes, item_type, transport_mode, flight_number, title, location, rating, notes, in_google_wallet, sort_order)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                    )->execute([
+                        $newId,
+                        $trip['id'],
+                        $dateNorm,
+                        $endDateNorm,
+                        $timeNorm,
+                        $durationNorm,
+                        $typeNorm,
+                        $typeNorm === 'transport' ? $transportModeNorm : null,
+                        $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
+                        mb_substr($formTitle, 0, 200),
+                        mb_substr($formLocation, 0, 200),
+                        $formRating,
+                        $formNotes === '' ? null : $formNotes,
+                        $formInGoogleWallet ? 1 : 0,
+                        $nextSort,
+                    ]);
+                }
                 $itemIdToAttach = $newId;
             } else {
-                $pdo->prepare(
-                    'UPDATE trip_items
-                     SET item_date = ?, item_end_date = ?, item_time = ?, duration_minutes = ?, item_type = ?, transport_mode = ?, flight_number = ?, title = ?, location = ?, rating = ?, notes = ?, in_google_wallet = ?
-                     WHERE id = ? AND trip_id = ?'
-                )->execute([
-                    $dateNorm,
-                    $endDateNorm,
-                    $timeNorm,
-                    $durationNorm,
-                    $typeNorm,
-                    $typeNorm === 'transport' ? $transportModeNorm : null,
-                    $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
-                    mb_substr($formTitle, 0, 200),
-                    mb_substr($formLocation, 0, 200),
-                    $formRating,
-                    $formNotes === '' ? null : $formNotes,
-                    $formInGoogleWallet ? 1 : 0,
-                    $existing['id'],
-                    $trip['id'],
-                ]);
+                if (womgo_itinerary_sections_ready($pdo)) {
+                    $pdo->prepare(
+                        'UPDATE trip_items
+                         SET section_id = ?, item_date = ?, item_end_date = ?, item_time = ?, duration_minutes = ?, item_type = ?, transport_mode = ?, flight_number = ?, title = ?, location = ?, rating = ?, notes = ?, in_google_wallet = ?
+                         WHERE id = ? AND trip_id = ?'
+                    )->execute([
+                        $sectionNorm,
+                        $dateNorm,
+                        $endDateNorm,
+                        $timeNorm,
+                        $durationNorm,
+                        $typeNorm,
+                        $typeNorm === 'transport' ? $transportModeNorm : null,
+                        $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
+                        mb_substr($formTitle, 0, 200),
+                        mb_substr($formLocation, 0, 200),
+                        $formRating,
+                        $formNotes === '' ? null : $formNotes,
+                        $formInGoogleWallet ? 1 : 0,
+                        $existing['id'],
+                        $trip['id'],
+                    ]);
+                } else {
+                    $pdo->prepare(
+                        'UPDATE trip_items
+                         SET item_date = ?, item_end_date = ?, item_time = ?, duration_minutes = ?, item_type = ?, transport_mode = ?, flight_number = ?, title = ?, location = ?, rating = ?, notes = ?, in_google_wallet = ?
+                         WHERE id = ? AND trip_id = ?'
+                    )->execute([
+                        $dateNorm,
+                        $endDateNorm,
+                        $timeNorm,
+                        $durationNorm,
+                        $typeNorm,
+                        $typeNorm === 'transport' ? $transportModeNorm : null,
+                        $typeNorm === 'transport' && $transportModeNorm === 'flight' ? $flightNumberNorm : null,
+                        mb_substr($formTitle, 0, 200),
+                        mb_substr($formLocation, 0, 200),
+                        $formRating,
+                        $formNotes === '' ? null : $formNotes,
+                        $formInGoogleWallet ? 1 : 0,
+                        $existing['id'],
+                        $trip['id'],
+                    ]);
+                }
             }
 
             if ($itemIdToAttach !== null) {
                 womgo_set_trip_item_website($pdo, $itemIdToAttach, $trip['id'], $websiteNorm);
+                womgo_set_trip_item_price($pdo, $itemIdToAttach, $trip['id'], $priceNorm['amount'], $priceNorm['currency']);
             }
 
             // Handle attachments upload (any file type). Only store if upload succeeded.
@@ -286,9 +380,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         try {
                             $stored = womgo_store_uploaded_file($fileArr, 'item-attachments');
                             $pdo->prepare(
-                                'INSERT INTO item_attachments (item_id, file_path, original_name, mime_type, file_size)
-                                 VALUES (?, ?, ?, ?, ?)'
+                                'INSERT INTO item_attachments (id, item_id, file_path, original_name, mime_type, file_size)
+                                 VALUES (?, ?, ?, ?, ?, ?)'
                             )->execute([
+                                womgo_uuid_v4(),
                                 $itemIdToAttach,
                                 $stored['rel_path'],
                                 $stored['original_name'],
@@ -302,10 +397,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            $redirect = 'trip.php?id=' . rawurlencode($trip['id']);
-            if ($justAddedType !== null) {
-                $redirect .= '&added_type=' . rawurlencode($justAddedType);
-            }
+            $redirect = womgo_trip_page_href($trip['id'], [
+                'offlineRefresh' => true,
+                'query' => $justAddedType !== null ? ['added_type' => $justAddedType] : [],
+            ]);
             header('Location: ' . $redirect, true, 303);
             exit;
         }
@@ -319,6 +414,7 @@ womgo_layout_start([
     'title' => ($isEditing ? womgo_t('itemedit.title_edit') : womgo_t('itemedit.title_add')) . ' — ' . $trip['name'] . ' — womgo',
     'brandWordmark' => true,
     'brandWatermark' => true,
+    'dataTripId' => $trip['id'],
 ]);
 ?>
 <div class="page-header-row page-header-row--back-first">
@@ -340,6 +436,11 @@ womgo_layout_start([
 
 <div class="card card-lg">
     <form id="item-edit-form" method="post" action="item-edit.php<?php echo $isEditing ? '?id=' . womgo_h(rawurlencode($existing['id'])) : '?trip=' . womgo_h(rawurlencode($trip['id'])); ?>" novalidate enctype="multipart/form-data">
+        <?php if ($prefillSection !== null && $existing === null) { ?>
+        <input type="hidden" name="section_id" value="<?php echo womgo_h($prefillSection); ?>">
+        <?php } elseif ($isEditing && is_string($existing['section_id'] ?? null) && ($existing['section_id'] ?? '') !== '') { ?>
+        <input type="hidden" name="section_id" value="<?php echo womgo_h((string) $existing['section_id']); ?>">
+        <?php } ?>
         <div class="field">
             <label for="title"><?php echo womgo_te('itemedit.field_title'); ?></label>
             <input type="text" id="title" name="title" required maxlength="200"
@@ -376,6 +477,7 @@ womgo_layout_start([
                     'flight' => womgo_t('itemedit.mode_flight'),
                     'ferry' => womgo_t('itemedit.mode_ferry'),
                     'train' => womgo_t('itemedit.mode_train'),
+                    'bus' => womgo_t('itemedit.mode_bus'),
                     'bicycle' => womgo_t('itemedit.mode_bicycle'),
                     'rented_car' => womgo_t('itemedit.mode_rented_car'),
                     'taxi' => womgo_t('itemedit.mode_taxi'),
@@ -451,7 +553,23 @@ womgo_layout_start([
             <textarea id="notes" name="notes" rows="4"
                 placeholder="<?php echo womgo_h(womgo_t('itemedit.notes_ph')); ?>"><?php echo womgo_h($formNotes); ?></textarea>
         </div>
-        <div class="item-attachments-section">
+        <div class="field">
+            <label for="price_amount"><?php echo womgo_te('itemedit.price'); ?></label>
+            <div class="price-field-row">
+                <input type="text" id="price_amount" name="price_amount" class="price-field-row__amount"
+                    inputmode="decimal" autocomplete="off"
+                    value="<?php echo womgo_h($formPriceAmount); ?>"
+                    placeholder="<?php echo womgo_h(in_array(womgo_locale(), ['da', 'fr'], true) ? '0,00' : '0.00'); ?>">
+                <input type="text" id="price_currency" name="price_currency" class="price-field-row__currency"
+                    maxlength="3" autocapitalize="characters" autocomplete="off" spellcheck="false"
+                    aria-label="<?php echo womgo_te('itemedit.price_currency'); ?>"
+                    value="<?php echo womgo_h(strtoupper($formPriceCurrency)); ?>"
+                    placeholder="EUR">
+            </div>
+            <p class="hint" style="margin:0.4rem 0 0"><?php echo womgo_te('itemedit.price_hint'); ?></p>
+        </div>
+        <div class="item-attachments-section" id="itemAttachmentsSection"
+             data-label-drop="<?php echo womgo_h(womgo_t('trip.drop_attachments')); ?>">
             <h2 class="section-title"><?php echo womgo_te('itemedit.attachments'); ?></h2>
             <?php if (!womgo_is_ios_client()) { ?>
             <div class="field" style="margin-bottom:0.75rem">
@@ -474,17 +592,20 @@ womgo_layout_start([
                         data-attachment-view="<?php echo womgo_h($viewMeta['kind']); ?>"
                         <?php if ($viewMeta['target_blank']) { ?>target="_blank" rel="noopener noreferrer" <?php } ?>><?php echo womgo_h($label); ?></a>
                     <button type="button" class="btn ghost attachment-rename"
-                        data-rename-form="item-edit-rename-attachment-<?php echo (int) $a['id']; ?>"
+                        data-rename-form="item-edit-rename-attachment-<?php echo womgo_h($a['id']); ?>"
                         data-current-name="<?php echo womgo_h((string) $a['original_name']); ?>"><?php echo womgo_te('common.rename'); ?></button>
                     <button type="submit" class="btn ghost attachment-remove"
-                        form="item-edit-remove-attachment-<?php echo (int) $a['id']; ?>" formnovalidate
+                        form="item-edit-remove-attachment-<?php echo womgo_h($a['id']); ?>" formnovalidate
                         onclick="return confirm('<?php echo womgo_h(womgo_t('itemedit.confirm_remove_attachment')); ?>');"><?php echo womgo_te('common.remove'); ?></button>
                 </li>
                 <?php } ?>
             </ul>
             <?php } ?>
             <div class="field" style="margin-bottom:0">
-                <label for="attachments"><?php echo womgo_te($isEditing ? 'itemedit.add_attachments' : 'itemedit.upload_files'); ?></label>
+                <label for="attachments">
+                    <span class="item-attach-label item-attach-label--default"><?php echo womgo_te($isEditing ? 'itemedit.add_attachments' : 'itemedit.upload_files'); ?></span>
+                    <span class="item-attach-label item-attach-label--desktop"><?php echo womgo_te($isEditing ? 'itemedit.add_attachments_desktop' : 'itemedit.upload_files_desktop'); ?></span>
+                </label>
                 <input type="file" id="attachments" name="attachments[]" multiple class="trip-edit-file-input">
                 <div class="trip-edit-file-control">
                     <label for="attachments" class="btn secondary trip-edit-file-btn">
@@ -502,20 +623,21 @@ womgo_layout_start([
             </div>
         </div>
         <div class="btn-row item-edit-submit">
-            <button class="btn" type="submit"><?php echo womgo_te($isEditing ? 'tripedit.save_changes' : 'itemedit.add_to_itinerary'); ?></button>
+            <button class="btn" type="submit" id="item-edit-save-btn"
+                data-shortcut-title="<?php echo womgo_h(womgo_t('itemedit.save_shortcut')); ?>"><?php echo womgo_te($isEditing ? 'tripedit.save_changes' : 'itemedit.add_to_itinerary'); ?></button>
             <a class="btn secondary" href="trip.php?id=<?php echo womgo_h(rawurlencode($trip['id'])); ?>"><?php echo womgo_te('common.cancel'); ?></a>
         </div>
     </form>
     <?php if ($isEditing && $existingAttachments !== []) {
         foreach ($existingAttachments as $a) { ?>
-    <form id="item-edit-remove-attachment-<?php echo (int) $a['id']; ?>" method="post"
+    <form id="item-edit-remove-attachment-<?php echo womgo_h($a['id']); ?>" method="post"
         action="item-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>" hidden>
-        <input type="hidden" name="remove_attachment" value="<?php echo (int) $a['id']; ?>">
+        <input type="hidden" name="remove_attachment" value="<?php echo womgo_h($a['id']); ?>">
     </form>
-    <form id="item-edit-rename-attachment-<?php echo (int) $a['id']; ?>" method="post"
+    <form id="item-edit-rename-attachment-<?php echo womgo_h($a['id']); ?>" method="post"
         action="item-edit.php?id=<?php echo womgo_h(rawurlencode($existing['id'])); ?>" hidden>
         <input type="hidden" name="item_action" value="rename_attachment">
-        <input type="hidden" name="attachment_id" value="<?php echo (int) $a['id']; ?>">
+        <input type="hidden" name="attachment_id" value="<?php echo womgo_h($a['id']); ?>">
         <input type="hidden" name="new_name" value="">
     </form>
     <?php }
@@ -622,10 +744,12 @@ womgo_layout_start([
 
     var attachInput = document.getElementById('attachments');
     var attachNameEl = document.getElementById('itemEditFileName');
+    var attachSection = document.getElementById('itemAttachmentsSection');
     if (attachInput && attachNameEl) {
         var attachDefaultText = attachNameEl.textContent;
         var attachManyTpl = <?php echo json_encode(womgo_t('itemedit.files_count'), JSON_UNESCAPED_UNICODE); ?>;
-        attachInput.addEventListener('change', function () {
+
+        function syncAttachFileName() {
             var n = attachInput.files ? attachInput.files.length : 0;
             if (n === 0) {
                 attachNameEl.textContent = attachDefaultText;
@@ -634,8 +758,110 @@ womgo_layout_start([
             } else {
                 attachNameEl.textContent = attachManyTpl.replace('{n}', String(n));
             }
-        });
+        }
+
+        function addFilesToAttachInput(files) {
+            if (!files || files.length === 0) {
+                return;
+            }
+            var dt = new DataTransfer();
+            if (attachInput.files) {
+                Array.prototype.forEach.call(attachInput.files, function (file) {
+                    dt.items.add(file);
+                });
+            }
+            Array.prototype.forEach.call(files, function (file) {
+                dt.items.add(file);
+            });
+            attachInput.files = dt.files;
+            syncAttachFileName();
+        }
+
+        attachInput.addEventListener('change', syncAttachFileName);
+
+        if (attachSection) {
+            var labelDrop = attachSection.getAttribute('data-label-drop') || 'Drop files to attach';
+
+            function hasFiles(dataTransfer) {
+                return dataTransfer && dataTransfer.types
+                    && Array.prototype.indexOf.call(dataTransfer.types, 'Files') !== -1;
+            }
+
+            function clearDropTarget() {
+                attachSection.classList.remove('is-attachment-drop-target');
+                var hint = attachSection.querySelector('.item-attachment-drop-hint');
+                if (hint) {
+                    hint.remove();
+                }
+            }
+
+            function setDropTarget() {
+                attachSection.classList.add('is-attachment-drop-target');
+                if (!attachSection.querySelector('.item-attachment-drop-hint')) {
+                    var hint = document.createElement('div');
+                    hint.className = 'item-attachment-drop-hint';
+                    hint.setAttribute('aria-hidden', 'true');
+                    hint.textContent = labelDrop;
+                    attachSection.appendChild(hint);
+                }
+            }
+
+            attachSection.addEventListener('dragenter', function (e) {
+                if (!hasFiles(e.dataTransfer)) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                setDropTarget();
+            });
+            attachSection.addEventListener('dragover', function (e) {
+                if (!hasFiles(e.dataTransfer)) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'copy';
+                setDropTarget();
+            });
+            attachSection.addEventListener('dragleave', function (e) {
+                if (!attachSection.contains(e.relatedTarget)) {
+                    clearDropTarget();
+                }
+            });
+            attachSection.addEventListener('drop', function (e) {
+                if (!hasFiles(e.dataTransfer)) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                clearDropTarget();
+                addFilesToAttachInput(e.dataTransfer.files);
+            });
+            document.addEventListener('dragend', clearDropTarget);
+        }
     }
+
+    var saveBtn = document.getElementById('item-edit-save-btn');
+    var itemEditForm = document.getElementById('item-edit-form');
+    if (saveBtn) {
+        var shortcutTpl = saveBtn.getAttribute('data-shortcut-title') || '';
+        var modKey = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? '⌘' : 'Ctrl';
+        saveBtn.title = shortcutTpl.replace('{key}', modKey);
+    }
+    document.addEventListener('keydown', function (ev) {
+        if (!(ev.ctrlKey || ev.metaKey) || (ev.key !== 's' && ev.key !== 'S')) {
+            return;
+        }
+        if (!itemEditForm) {
+            return;
+        }
+        ev.preventDefault();
+        if (typeof itemEditForm.requestSubmit === 'function') {
+            itemEditForm.requestSubmit();
+        } else {
+            itemEditForm.submit();
+        }
+    });
 
     document.querySelectorAll('.attachment-rename').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -673,4 +899,4 @@ womgo_layout_start([
 </div>
 <?php } ?>
 <?php
-womgo_layout_end(['scripts' => ['assets/attachment-view.js']]);
+womgo_layout_end(['scripts' => ['assets/attachment-view.js', 'assets/offline-edit-flag.js']]);

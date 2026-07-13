@@ -7,9 +7,17 @@ require_once __DIR__ . '/uuid.php';
 require_once __DIR__ . '/session.php';
 require_once __DIR__ . '/remember_device.php';
 require_once __DIR__ . '/mail.php';
+require_once __DIR__ . '/users.php';
 
 const WOMGO_LOGIN_TOKEN_TTL_MINUTES = 20;
 const WOMGO_PENDING_REGISTRATION_TTL_MINUTES = 20;
+
+// Sign-in links are single-use, but email scanners / link prefetchers (Outlook
+// SafeLinks, antivirus proxies, etc.) and double-clicks can "consume" the link
+// moments before the human opens it. Allow the same token to log the same user
+// in for a short window after it was first consumed so those visitors don't hit
+// a spurious "link already used" error.
+const WOMGO_LOGIN_TOKEN_REUSE_GRACE_SECONDS = 600;
 
 function womgo_normalize_email(string $raw): string
 {
@@ -138,6 +146,42 @@ function womgo_login_token_find_valid(PDO $pdo, string $plainToken): ?array
 }
 
 /**
+ * Find a token that was consumed only moments ago (within the reuse grace
+ * window) and is still otherwise valid. Lets the genuine human click succeed
+ * even when an email scanner / prefetch consumed the single-use link first.
+ *
+ * @return array{id:int,user_id:string,remember_device:bool,return_target:string,expires_at:string}|null
+ */
+function womgo_login_token_find_recently_consumed(PDO $pdo, string $plainToken): ?array
+{
+    if (!womgo_token_valid_format($plainToken)) {
+        return null;
+    }
+    $st = $pdo->prepare(
+        'SELECT id, user_id, remember_device, return_target, expires_at
+         FROM login_tokens
+         WHERE token_hash = ?
+           AND consumed_at IS NOT NULL
+           AND consumed_at > (NOW() - INTERVAL ? SECOND)
+           AND expires_at > NOW()
+         LIMIT 1'
+    );
+    $st->execute([womgo_token_hash($plainToken), WOMGO_LOGIN_TOKEN_REUSE_GRACE_SECONDS]);
+    $row = $st->fetch();
+    if ($row === false) {
+        return null;
+    }
+
+    return [
+        'id' => (int) $row['id'],
+        'user_id' => (string) $row['user_id'],
+        'remember_device' => (int) $row['remember_device'] === 1,
+        'return_target' => womgo_safe_return_target((string) $row['return_target']),
+        'expires_at' => (string) $row['expires_at'],
+    ];
+}
+
+/**
  * Look up a token by its row id regardless of state — used by the polling tab
  * that asks "has the link been clicked yet?".
  *
@@ -242,7 +286,7 @@ function womgo_pending_registration_issue(
 }
 
 /**
- * @return array{id:int,name:string,email:string,remember_device:bool,return_target:string,expires_at:string}|null
+ * @return array{id:int,name:string,email:string,remember_device:bool,return_target:string,expires_at:string,user_id:?string}|null
  */
 function womgo_pending_registration_find_valid(PDO $pdo, string $plainToken): ?array
 {
@@ -252,7 +296,7 @@ function womgo_pending_registration_find_valid(PDO $pdo, string $plainToken): ?a
     $hasLocaleCol = womgo_db_has_column($pdo, 'pending_registrations', 'locale');
     $localeCol = $hasLocaleCol ? ', locale' : '';
     $st = $pdo->prepare(
-        'SELECT id, name, email, remember_device, return_target, expires_at' . $localeCol . '
+        'SELECT id, name, email, remember_device, return_target, expires_at, user_id' . $localeCol . '
          FROM pending_registrations
          WHERE token_hash = ? AND expires_at > NOW()
          LIMIT 1'
@@ -270,6 +314,7 @@ function womgo_pending_registration_find_valid(PDO $pdo, string $plainToken): ?a
         'remember_device' => (int) $row['remember_device'] === 1,
         'return_target' => womgo_safe_return_target((string) $row['return_target']),
         'expires_at' => (string) $row['expires_at'],
+        'user_id' => $row['user_id'] === null ? null : (string) $row['user_id'],
         'locale' => ($hasLocaleCol && isset($row['locale']) && is_string($row['locale']) && $row['locale'] !== '')
             ? (string) $row['locale']
             : null,
@@ -588,4 +633,134 @@ function womgo_pending_registration_send_email(string $email, string $name, stri
         . womgo_t_locale($locale, 'email.ignore_line') . "\n";
 
     return womgo_send_mail($email, $name, womgo_t_locale($locale, 'email.confirm_subject'), $html, $plain);
+}
+
+/* ----------------------------------------------------------------------------
+ * Email change tokens — verify new address before updating users.email
+ * ------------------------------------------------------------------------- */
+
+function womgo_verify_email_change_url(string $plainToken): string
+{
+    return womgo_public_base_url() . '/verify-email-change.php?token=' . rawurlencode($plainToken);
+}
+
+/**
+ * @return array{plain:string,id:int}
+ */
+function womgo_email_change_token_issue(PDO $pdo, string $userId, string $newEmail): array
+{
+    if (womgo_parse_uuid($userId) === null) {
+        throw new InvalidArgumentException('Invalid user id.');
+    }
+    $newEmail = womgo_user_normalize_email($newEmail);
+    if ($newEmail === '' || filter_var($newEmail, FILTER_VALIDATE_EMAIL) === false) {
+        throw new InvalidArgumentException('Invalid email.');
+    }
+    womgo_db_ensure_email_change_tokens($pdo);
+
+    $ip = isset($_SERVER['REMOTE_ADDR']) ? substr((string) $_SERVER['REMOTE_ADDR'], 0, 45) : null;
+    $pdo->prepare('DELETE FROM email_change_tokens WHERE user_id = ? AND consumed_at IS NULL')->execute([$userId]);
+    $pdo->prepare('DELETE FROM email_change_tokens WHERE expires_at < (NOW() - INTERVAL 1 DAY)')->execute();
+
+    $plain = bin2hex(random_bytes(32));
+    $expires = (new DateTimeImmutable('now'))
+        ->modify('+' . WOMGO_LOGIN_TOKEN_TTL_MINUTES . ' minutes')
+        ->format('Y-m-d H:i:s');
+
+    $pdo->prepare(
+        'INSERT INTO email_change_tokens (user_id, new_email, token_hash, expires_at, requested_ip)
+         VALUES (?, ?, ?, ?, ?)'
+    )->execute([$userId, $newEmail, womgo_token_hash($plain), $expires, $ip]);
+
+    return ['plain' => $plain, 'id' => (int) $pdo->lastInsertId()];
+}
+
+/**
+ * @return array{id:int,user_id:string,new_email:string,expires_at:string}|null
+ */
+function womgo_email_change_token_find_valid(PDO $pdo, string $plainToken): ?array
+{
+    if (!womgo_token_valid_format($plainToken)) {
+        return null;
+    }
+    try {
+        womgo_db_ensure_email_change_tokens($pdo);
+    } catch (Throwable $e) {
+        return null;
+    }
+    $st = $pdo->prepare(
+        'SELECT id, user_id, new_email, expires_at
+         FROM email_change_tokens
+         WHERE token_hash = ? AND consumed_at IS NULL AND expires_at > NOW()
+         LIMIT 1'
+    );
+    $st->execute([womgo_token_hash($plainToken)]);
+    $row = $st->fetch();
+    if ($row === false) {
+        return null;
+    }
+
+    return [
+        'id' => (int) $row['id'],
+        'user_id' => (string) $row['user_id'],
+        'new_email' => womgo_user_normalize_email((string) $row['new_email']),
+        'expires_at' => (string) $row['expires_at'],
+    ];
+}
+
+function womgo_email_change_token_consume(PDO $pdo, int $tokenId): bool
+{
+    $st = $pdo->prepare('UPDATE email_change_tokens SET consumed_at = NOW() WHERE id = ? AND consumed_at IS NULL');
+
+    return $st->execute([$tokenId]) && $st->rowCount() > 0;
+}
+
+function womgo_email_change_token_cancel(PDO $pdo, int $tokenId, string $userId): void
+{
+    $pdo->prepare('DELETE FROM email_change_tokens WHERE id = ? AND user_id = ? AND consumed_at IS NULL')
+        ->execute([$tokenId, $userId]);
+}
+
+/**
+ * @return array{ok: bool, error: string}
+ */
+function womgo_email_change_send_email(string $newEmail, string $name, string $plainToken, ?string $locale = null): array
+{
+    $locale = $locale ?? (function_exists('womgo_locale') ? womgo_locale() : womgo_default_locale());
+    $link = womgo_verify_email_change_url($plainToken);
+    $linkEsc = htmlspecialchars($link, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $ttl = (int) WOMGO_LOGIN_TOKEN_TTL_MINUTES;
+
+    $greetingText = $name !== ''
+        ? womgo_t_locale($locale, 'email.greeting_named', ['name' => $name])
+        : womgo_t_locale($locale, 'email.greeting');
+    $greetingEsc = htmlspecialchars($greetingText, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $bodyHtml = womgo_t_locale($locale, 'email.change_body', ['app' => '<strong>womgo</strong>']);
+    $buttonText = htmlspecialchars(womgo_t_locale($locale, 'email.change_button'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $copyLinkText = htmlspecialchars(womgo_t_locale($locale, 'email.copy_link'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $expiresText = htmlspecialchars(womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $ignoreText = htmlspecialchars(womgo_t_locale($locale, 'email.ignore_line'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+    $html = '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#1e293b;max-width:520px">'
+        . '<p style="margin:0 0 1rem">' . $greetingEsc . '</p>'
+        . '<p style="margin:0 0 1rem">' . $bodyHtml . '</p>'
+        . '<p style="margin:1.25rem 0">'
+        .   '<a href="' . $linkEsc . '" '
+        .       'style="display:inline-block;background:#095c58;color:#ffffff;text-decoration:none;'
+        .       'padding:0.7rem 1.2rem;border-radius:0.5rem;font-weight:600">' . $buttonText . '</a>'
+        . '</p>'
+        . '<p style="margin:0 0 0.5rem;color:#475569;font-size:13px">' . $copyLinkText . '</p>'
+        . '<p style="margin:0 0 1rem;word-break:break-all;font-size:13px">'
+        .   '<a href="' . $linkEsc . '" style="color:#095c58">' . $linkEsc . '</a>'
+        . '</p>'
+        . '<p style="margin:1rem 0 0;color:#64748b;font-size:12px">' . $expiresText . ' ' . $ignoreText . '</p>'
+        . '</div>';
+
+    $plain = $greetingText . "\n\n"
+        . womgo_t_locale($locale, 'email.change_plain_intro') . "\n\n"
+        . $link . "\n\n"
+        . womgo_t_locale($locale, 'email.expires_line', ['minutes' => $ttl]) . "\n"
+        . womgo_t_locale($locale, 'email.ignore_line') . "\n";
+
+    return womgo_send_mail($newEmail, $name, womgo_t_locale($locale, 'email.change_subject'), $html, $plain);
 }

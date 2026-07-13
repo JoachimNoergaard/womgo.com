@@ -80,11 +80,29 @@ $lines[] = womgo_t('planai.prompt_things');
 $lines[] = womgo_t('planai.prompt_sleep');
 $lines[] = womgo_t('planai.prompt_eat');
 $lines[] = '';
-$lines[] = womgo_t('planai.prompt_json');
-$lines[] = $formatUrl;
+$lines[] = 'Return a JSON object with an "items" array. Each item is a JSON object using the fields below:';
+$lines[] = ' ';
+$lines[] = 'Fields:';
+$lines[] = 'title            (required) Short name of the item.';
+$lines[] = 'type             One of: transport, accommodation, restaurant, activity, other. Defaults to "activity".';
+$lines[] = 'date             Day of the item as YYYY-MM-DD.';
+$lines[] = 'time             Start time as HH:MM (24-hour).';
+$lines[] = 'end_date         Check-out date for "accommodation" items (YYYY-MM-DD).';
+$lines[] = 'duration_minutes Length in minutes (ignored for accommodation).';
+$lines[] = 'transport_mode   Required when type is "transport". One of: ' . implode(', ', womgo_transport_modes()) . '.';
+$lines[] = 'flight_number    For flights, e.g. DE6632.';
+$lines[] = 'location         Address or place name.';
+$lines[] = 'notes            Free-text notes.';
+$lines[] = 'price_amount     Optional price as a number, e.g. 49.50.';
+$lines[] = 'price_currency   Optional ISO currency code when price_amount is set. One of: ' . implode(', ', womgo_price_currencies()) . '.';
+$lines[] = ' ';
+$lines[] = 'Rules';
+$lines[] = '- Use only the allowed "type" and "transport_mode" values listed above.';
+$lines[] = '- Dates must be ISO format YYYY-MM-DD; times must be 24-hour HH:MM.';
+$lines[] = '- Use "restaurant" for places to eat and drink, "accommodation" for places to sleep, and "activity" for things to do.';
+$lines[] = '- Return ONLY the JSON (no commentary, no Markdown code fences) so it can be pasted straight into the womgo import box.';
 $lines[] = '';
 $lines[] = womgo_t('planai.prompt_language');
-$lines[] = womgo_t('planai.prompt_only_json');
 
 $prompt = implode("\n", $lines);
 
@@ -120,8 +138,9 @@ womgo_layout_start([
         <textarea id="aiPrompt" rows="15" spellcheck="false"
                   style="width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:0.9rem"><?php echo womgo_h($prompt); ?></textarea>
     </div>
-    <div class="btn-row" style="margin-top:0.75rem">
-        <button type="button" class="btn" id="aiPromptCopy"><?php echo womgo_te('planai.copy_prompt'); ?></button>
+    <div class="btn-row plan-ai-prompt-actions" style="margin-top:0.75rem">
+        <button type="button" class="btn" id="aiPromptOpen"
+                aria-haspopup="dialog" aria-controls="aiPromptDialog"><?php echo womgo_te('planai.prompt_btn'); ?></button>
         <a class="btn secondary" href="<?php echo womgo_h($importHref); ?>"><?php echo womgo_te('planai.go_to_import'); ?></a>
     </div>
     <p class="hint" style="margin:1rem 0 0">
@@ -129,28 +148,160 @@ womgo_layout_start([
     </p>
 </div>
 
+<dialog class="plan-ai-prompt-dialog" id="aiPromptDialog" aria-labelledby="aiPromptDialogTitle">
+    <div class="plan-ai-prompt-dialog__inner">
+        <div class="plan-ai-prompt-dialog__head">
+            <h2 id="aiPromptDialogTitle" class="plan-ai-prompt-dialog__title"><?php echo womgo_te('planai.prompt_dialog_title'); ?></h2>
+            <button type="button" class="plan-ai-prompt-dialog__close" id="aiPromptDialogClose" aria-label="<?php echo womgo_te('common.close'); ?>">&times;</button>
+        </div>
+        <p class="hint plan-ai-prompt-dialog__hint"><?php echo womgo_te('planai.prompt_dialog_hint'); ?></p>
+        <div class="plan-ai-prompt-dialog__actions">
+            <button type="button" class="btn" id="aiPromptDialogCopy"><?php echo womgo_te('planai.copy_prompt'); ?></button>
+            <button type="button" class="btn secondary" id="aiPromptDialogChatGpt"><?php echo womgo_te('planai.open_chatgpt'); ?></button>
+            <button type="button" class="btn secondary" id="aiPromptDialogGemini"><?php echo womgo_te('planai.copy_open_gemini'); ?></button>
+        </div>
+    </div>
+</dialog>
+
 <script>
 (function () {
-    var btn = document.getElementById('aiPromptCopy');
     var ta = document.getElementById('aiPrompt');
-    if (!btn || !ta) { return; }
-    btn.addEventListener('click', function () {
-        var done = function () {
-            var orig = btn.getAttribute('data-label') || btn.textContent;
-            btn.setAttribute('data-label', orig);
-            btn.textContent = <?php echo json_encode(womgo_t('planai.copied'), JSON_UNESCAPED_UNICODE); ?>;
-            setTimeout(function () { btn.textContent = btn.getAttribute('data-label'); }, 1500);
-        };
+    var openBtn = document.getElementById('aiPromptOpen');
+    var dialog = document.getElementById('aiPromptDialog');
+    var closeBtn = document.getElementById('aiPromptDialogClose');
+    var copyBtn = document.getElementById('aiPromptDialogCopy');
+    var chatGptBtn = document.getElementById('aiPromptDialogChatGpt');
+    var geminiBtn = document.getElementById('aiPromptDialogGemini');
+    if (!ta || !dialog) { return; }
+
+    function promptText() {
+        return ta.value;
+    }
+
+    function openDialog() {
+        if (typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        } else {
+            dialog.setAttribute('open', '');
+        }
+    }
+
+    function closeDialog() {
+        if (typeof dialog.close === 'function') {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+    }
+
+    function openExternal(url) {
+        // A synthesized anchor click is more reliable than window.open on
+        // mobile, where the popup form is often blocked. Append it to the
+        // dialog so it isn't inert while the modal is open.
+        var a = document.createElement('a');
+        a.href = url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        dialog.appendChild(a);
+        a.click();
+        a.remove();
+    }
+
+    function openChatGpt() {
+        openExternal('https://chatgpt.com/?q=' + encodeURIComponent(promptText()));
+    }
+
+    function legacyCopy() {
         ta.focus();
         ta.select();
+        try { document.execCommand('copy'); } catch (e) {}
+    }
+
+    function copyPrompt() {
+        // Prefer the async Clipboard API without moving focus, so it doesn't
+        // pop the on-screen keyboard or steal the tap that opens Gemini.
         if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(ta.value).then(done, function () {
-                try { document.execCommand('copy'); done(); } catch (e) {}
+            return navigator.clipboard.writeText(promptText()).catch(function () {
+                legacyCopy();
             });
-        } else {
-            try { document.execCommand('copy'); done(); } catch (e) {}
         }
+        legacyCopy();
+        return Promise.resolve();
+    }
+
+    function flashCopied(btn) {
+        if (!btn) { return; }
+        if (!btn.getAttribute('data-label')) {
+            btn.setAttribute('data-label', btn.textContent);
+        }
+        btn.textContent = <?php echo json_encode(womgo_t('planai.copied'), JSON_UNESCAPED_UNICODE); ?>;
+        setTimeout(function () { btn.textContent = btn.getAttribute('data-label'); }, 1500);
+    }
+
+    var GEMINI_URL = 'https://gemini.google.com/';
+
+    function isAndroid() {
+        return /Android/i.test(navigator.userAgent);
+    }
+
+    function openGemini() {
+        // Leave the in-app/PWA webview: assign the top window so mobile opens
+        // the system browser (or the Gemini app via universal link / intent).
+        closeDialog();
+        legacyCopy();
+
+        if (isAndroid()) {
+            var fallback = encodeURIComponent(GEMINI_URL);
+            window.location.href =
+                'intent://gemini.google.com/#Intent;'
+                + 'scheme=https;'
+                + 'action=android.intent.action.VIEW;'
+                + 'category=android.intent.category.BROWSABLE;'
+                + 'S.browser_fallback_url=' + fallback + ';'
+                + 'end';
+            return;
+        }
+
+        window.location.href = GEMINI_URL;
+    }
+
+    if (openBtn) {
+        openBtn.addEventListener('click', openDialog);
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', closeDialog);
+    }
+
+    dialog.addEventListener('cancel', function (e) {
+        e.preventDefault();
+        closeDialog();
     });
+
+    function closeDialogSoon() {
+        setTimeout(closeDialog, 500);
+    }
+
+    if (copyBtn) {
+        copyBtn.addEventListener('click', function () {
+            copyPrompt().then(function () { flashCopied(copyBtn); });
+            closeDialogSoon();
+        });
+    }
+
+    if (chatGptBtn) {
+        chatGptBtn.addEventListener('click', function () {
+            openChatGpt();
+            closeDialogSoon();
+        });
+    }
+
+    if (geminiBtn) {
+        geminiBtn.addEventListener('click', function () {
+            openGemini();
+            closeDialogSoon();
+        });
+    }
 })();
 </script>
 <?php

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     id            CHAR(36)        NOT NULL,
     name          VARCHAR(120)    NOT NULL DEFAULT '',
     email         VARCHAR(255)    NOT NULL,
+    phone         VARCHAR(32)     NULL DEFAULT NULL,
     locale        VARCHAR(8)      NULL DEFAULT NULL,
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_login_at DATETIME        NULL DEFAULT NULL,
@@ -40,6 +41,24 @@ CREATE TABLE IF NOT EXISTS login_tokens (
     KEY idx_login_tokens_user (user_id),
     KEY idx_login_tokens_expires (expires_at),
     CONSTRAINT fk_login_tokens_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Pending email address changes: user requests a new email; we store the hash and
+-- only update users.email after they click the link sent to the new address.
+CREATE TABLE IF NOT EXISTS email_change_tokens (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id         CHAR(36)        NOT NULL,
+    new_email       VARCHAR(255)    NOT NULL,
+    token_hash      CHAR(64)        NOT NULL,
+    expires_at      DATETIME        NOT NULL,
+    consumed_at     DATETIME        NULL DEFAULT NULL,
+    requested_ip    VARCHAR(45)     NULL DEFAULT NULL,
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uniq_email_change_hash (token_hash),
+    KEY idx_email_change_user (user_id),
+    KEY idx_email_change_expires (expires_at),
+    CONSTRAINT fk_email_change_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Long-lived “keep me signed in” tokens (hashed); one row per browser/device.
@@ -132,9 +151,23 @@ CREATE TABLE IF NOT EXISTS trip_member_invites (
     CONSTRAINT fk_trip_member_invites_inviter FOREIGN KEY (invited_by_user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Named itinerary sections (no date) for grouping undated items.
+CREATE TABLE IF NOT EXISTS itinerary_sections (
+    id          CHAR(36)        NOT NULL,
+    trip_id     CHAR(36)        NOT NULL,
+    title       VARCHAR(200)    NOT NULL,
+    sort_order  INT UNSIGNED    NOT NULL DEFAULT 0,
+    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_itinerary_sections_trip (trip_id, sort_order),
+    CONSTRAINT fk_itinerary_sections_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS trip_items (
     id          CHAR(36)        NOT NULL,
     trip_id     CHAR(36)        NOT NULL,
+    section_id  CHAR(36)        NULL DEFAULT NULL,
     item_date   DATE            NULL DEFAULT NULL,
     item_end_date DATE          NULL DEFAULT NULL,
     item_time   TIME            NULL DEFAULT NULL,
@@ -148,6 +181,8 @@ CREATE TABLE IF NOT EXISTS trip_items (
     rating      TINYINT UNSIGNED NULL DEFAULT NULL,
     review_notes TEXT           NULL,
     notes       TEXT            NULL,
+    price_amount DECIMAL(12,2)  NULL DEFAULT NULL,
+    price_currency CHAR(3)      NULL DEFAULT NULL,
     in_google_wallet TINYINT(1) NOT NULL DEFAULT 0,
     sort_order  INT UNSIGNED    NOT NULL DEFAULT 0,
     created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -155,12 +190,14 @@ CREATE TABLE IF NOT EXISTS trip_items (
     PRIMARY KEY (id),
     KEY idx_trip_items_trip (trip_id, item_date, item_time, sort_order),
     KEY idx_trip_items_type (trip_id, item_type),
-    CONSTRAINT fk_trip_items_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+    KEY idx_trip_items_section (section_id, sort_order),
+    CONSTRAINT fk_trip_items_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE,
+    CONSTRAINT fk_trip_items_section FOREIGN KEY (section_id) REFERENCES itinerary_sections (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Attachments for itinerary items (any file type).
 CREATE TABLE IF NOT EXISTS item_attachments (
-    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id            CHAR(36)        NOT NULL,
     item_id       CHAR(36)        NOT NULL,
     file_path     VARCHAR(255)    NOT NULL,
     original_name VARCHAR(255)    NOT NULL,
@@ -174,7 +211,7 @@ CREATE TABLE IF NOT EXISTS item_attachments (
 
 -- Files attached to a trip's overall "Notes & tips" (not tied to an itinerary item).
 CREATE TABLE IF NOT EXISTS trip_attachments (
-    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    id            CHAR(36)        NOT NULL,
     trip_id       CHAR(36)        NOT NULL,
     file_path     VARCHAR(255)    NOT NULL,
     original_name VARCHAR(255)    NOT NULL,
@@ -213,6 +250,9 @@ CREATE TABLE IF NOT EXISTS trip_attachments (
 
 -- Existing databases: ticket/voucher stored in Google Wallet
 -- ALTER TABLE trip_items ADD COLUMN in_google_wallet TINYINT(1) NOT NULL DEFAULT 0 AFTER notes;
+-- Existing databases: optional price on itinerary items
+-- ALTER TABLE trip_items ADD COLUMN price_amount DECIMAL(12,2) NULL DEFAULT NULL AFTER notes;
+-- ALTER TABLE trip_items ADD COLUMN price_currency CHAR(3) NULL DEFAULT NULL AFTER price_amount;
 
 -- Existing databases: add trip_members table if missing
 -- CREATE TABLE trip_members ( ... ) — see definition above;
@@ -226,6 +266,12 @@ CREATE TABLE IF NOT EXISTS trip_attachments (
 
 -- Existing databases: files attached to a trip's notes & tips
 -- CREATE TABLE trip_attachments ( ... ) — see definition above;
+
+-- Existing databases: replace guessable integer attachment ids with UUIDs (run per table):
+-- ALTER TABLE item_attachments ADD COLUMN uuid_id CHAR(36) NULL AFTER id;
+-- UPDATE item_attachments SET uuid_id = LOWER(UUID()) WHERE uuid_id IS NULL;
+-- ALTER TABLE item_attachments DROP PRIMARY KEY, DROP COLUMN id, CHANGE uuid_id id CHAR(36) NOT NULL, ADD PRIMARY KEY (id);
+-- (repeat the same four steps for trip_attachments)
 
 -- Existing databases: geo pointers placed on a map for the trip (JSON array)
 -- ALTER TABLE trips ADD COLUMN map_points TEXT NULL DEFAULT NULL AFTER image_size;
@@ -259,6 +305,29 @@ CREATE TABLE IF NOT EXISTS trip_digest_opt_out (
     CONSTRAINT fk_trip_digest_opt_out_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Log nightly rating reminder emails (one per user / trip / reminder date).
+CREATE TABLE IF NOT EXISTS rating_reminder_log (
+    user_id       CHAR(36)        NOT NULL,
+    trip_id       CHAR(36)        NOT NULL,
+    reminder_date DATE            NOT NULL,
+    sent_at       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, trip_id, reminder_date),
+    KEY idx_rating_reminder_log_date (reminder_date),
+    CONSTRAINT fk_rating_reminder_log_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_rating_reminder_log_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Users who opted out of nightly rating reminder emails for a specific trip.
+CREATE TABLE IF NOT EXISTS trip_rating_reminder_opt_out (
+    user_id      CHAR(36)        NOT NULL,
+    trip_id      CHAR(36)        NOT NULL,
+    opted_out_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, trip_id),
+    KEY idx_trip_rating_reminder_opt_out_trip (trip_id),
+    CONSTRAINT fk_trip_rating_reminder_opt_out_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_trip_rating_reminder_opt_out_trip FOREIGN KEY (trip_id) REFERENCES trips (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Warnings dismissed for a trip (missing accommodation nights, schedule overlaps, etc.).
 CREATE TABLE IF NOT EXISTS trip_warning_ignores (
     trip_id             CHAR(36)        NOT NULL,
@@ -273,6 +342,10 @@ CREATE TABLE IF NOT EXISTS trip_warning_ignores (
 
 -- Existing databases: trip digest email opt-out
 -- CREATE TABLE trip_digest_opt_out ( ... ) — see definition above;
+
+-- Existing databases: nightly rating reminder log and opt-out
+-- CREATE TABLE rating_reminder_log ( ... ) — see definition above;
+-- CREATE TABLE trip_rating_reminder_opt_out ( ... ) — see definition above;
 
 -- Existing databases: ignored trip warnings
 -- CREATE TABLE trip_warning_ignores ( ... ) — see definition above;
